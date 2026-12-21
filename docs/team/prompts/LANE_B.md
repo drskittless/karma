@@ -56,14 +56,14 @@ Work on one issue per worktree (`git worktree add ../karma-wt/<issue#> -b parthm
 
 ## Your issues
 Work in this order (details in PHASE2_SPLIT §5):
-1. **B-1:** core audit fixes.
-2. **B-2:** processing robustness and inference timeout.
-3. **B-4:** auto-mark mode. Use the fake service.
-4. **B-5:** `POST /api/mark-question`.
-5. **B-6:** UI.
-6. **B-7:** Demo A acceptance test with the fake service.
-7. **X-1:** after Lane A's A-2 and A-4 merge, wire in the real service.
-8. **B-3 (stretch):** durable SQLite job table.
+1. **B-1 (#13):** [core audit fixes](https://github.com/drskittless/karma/issues/13).
+2. **B-2 (#14):** [processing robustness and inference timeout](https://github.com/drskittless/karma/issues/14).
+3. **B-4 (#16):** [auto-mark mode](https://github.com/drskittless/karma/issues/16). Use the fake service.
+4. **B-5 (#17):** [`POST /api/mark-question`](https://github.com/drskittless/karma/issues/17).
+5. **B-6 (#18):** [UI](https://github.com/drskittless/karma/issues/18).
+6. **B-7 (#19):** [Demo A acceptance test with the fake service](https://github.com/drskittless/karma/issues/19).
+7. **X-1 (#20):** [after Lane A's A-2 and A-4 merge, wire in the real service](https://github.com/drskittless/karma/issues/20).
+8. **B-3 (#15, stretch):** [durable SQLite job table](https://github.com/drskittless/karma/issues/15).
 
 Use the GitHub MCP (configured in `.codex/config.toml`, with your token in the `GITHUB_PERSONAL_ACCESS_TOKEN` env var) or `gh` for issues and PRs.
 

@@ -51,16 +51,16 @@ No Haiku. Run parallel subagents only on non-overlapping files. Use git worktree
 
 ## Your issues
 Work in this order (details in PHASE2_SPLIT §5):
-1. **A-1:** maths parser audit fixes.
-2. **A-2:** `MathsMarker`.
-3. **A-3:** llama.cpp server client in `karma_ml/llm/`.
-4. **A-4:** `TheoryMarker` and `EnglishMarker`.
-5. **A-5:** the `eval/` harness, held-out threshold selection and `eval/thresholds.json`.
-6. **A-6:** Demo C CLI and acceptance tests.
-7. **A-7 (stretch):** TexTeller on ONNX Runtime.
+1. **A-1 (#6):** [maths parser audit fixes](https://github.com/drskittless/karma/issues/6).
+2. **A-2 (#7):** [`MathsMarker`](https://github.com/drskittless/karma/issues/7).
+3. **A-3 (#8):** [llama.cpp server client in `karma_ml/llm/`](https://github.com/drskittless/karma/issues/8).
+4. **A-4 (#9):** [`TheoryMarker` and `EnglishMarker`](https://github.com/drskittless/karma/issues/9).
+5. **A-5 (#10):** [the `eval/` harness, held-out threshold selection and `eval/thresholds.json`](https://github.com/drskittless/karma/issues/10).
+6. **A-6 (#11):** [Demo C CLI and acceptance tests](https://github.com/drskittless/karma/issues/11).
+7. **A-7 (#12, stretch):** [TexTeller on ONNX Runtime](https://github.com/drskittless/karma/issues/12).
 
 Then:
-- **X-2, with the integrator:** run the measurement on ground truth and write `docs/product/06_RESULTS.md`. Report each number as measured, failed or skipped, and never claim an unmeasured number.
+- **X-2 (#21), with the integrator:** [run the measurement on ground truth and write `docs/product/06_RESULTS.md`](https://github.com/drskittless/karma/issues/21). Report each number as measured, failed or skipped, and never claim an unmeasured number.
 
 **Your real service must pass `tests/contracts/` exactly as the fake does.** Set `KARMA_CONTRACT_SERVICE_FACTORY=module.path:FactoryName` to its zero-argument factory and run the shared suite. Include the exact factory and result in the PR. Lane B depends on that.
 
