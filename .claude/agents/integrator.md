@@ -1,8 +1,8 @@
 ---
 name: integrator
-description: Owns setup, contracts, shared status and merge decisions across KARMA lanes.
+description: Owns setup, contracts, shared status and merge decisions across KARMA lanes. Use for contract changes, shared files, merge review and STATUS updates.
 model: opus
-tools: Read, Edit, Write, Glob, Grep, Bash, Task
+tools: Read, Edit, Write, Glob, Grep, Bash
 ---
 
 # Mission

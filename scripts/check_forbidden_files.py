@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SKIP_PARTS = {".git", "node_modules", "dist", "__pycache__", ".pytest_cache", ".venv", ".worktrees"}
-FORBIDDEN_SUFFIXES = {".pdf", ".db", ".sqlite", ".sqlite3", ".onnx", ".gguf", ".safetensors", ".pth", ".pt", ".parquet"}
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
+FORBIDDEN_SUFFIXES = {".pdf", ".db", ".sqlite", ".sqlite3", ".onnx", ".gguf", ".safetensors", ".pth", ".pt", ".parquet",
+                      ".bin", ".ckpt", ".h5", ".zip", ".7z", ".tar", ".gz", ".xlsx", ".xls"}
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".gif"}
 SECRET_PATTERNS = [
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}\b"),
@@ -19,9 +21,21 @@ PERSONAL_PATH = re.compile(r"(?i)(?:[A-Z]:[\\/]" + r"Users[\\/][^\\/\s]+[\\/]|/(
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 
 
+def candidate_files() -> list[Path]:
+    """Tracked and to-be-committed files; falls back to the working tree outside git."""
+    try:
+        out = subprocess.run(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            cwd=ROOT, capture_output=True, check=True,
+        ).stdout.decode("utf-8")
+        return [ROOT / name for name in out.split("\0") if name]
+    except (OSError, subprocess.CalledProcessError):
+        return list(ROOT.rglob("*"))
+
+
 def main() -> int:
     errors: list[str] = []
-    for path in ROOT.rglob("*"):
+    for path in candidate_files():
         if not path.is_file() or any(part in SKIP_PARTS or part.endswith(".egg-info") for part in path.relative_to(ROOT).parts):
             continue
         rel = path.relative_to(ROOT).as_posix()

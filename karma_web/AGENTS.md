@@ -1,28 +1,25 @@
 # karma_web: FastAPI application, DB integration and workflow pipeline.
 
-Owner lane: Lane B
+Owner: Lane B (parthmehrotra-py), except `config.py` (integrator, drskittless).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Owns: `__init__.py`, `api.py`, `auth.py`, `autoscore.py`, `config.py`, `db.py`, `demo.py`, `deps.py`, `errors.py`, `main.py`, `migrate.py`, `pdfs.py`, `processing.py`, `purge.py`, `reading.py`, `schemas.py`, `scheme_flow.py`, `schemes_io.py`, `shadow_store.py`, `spa.py`, `state.py`, `storage.py`, `uploads.py`, `views.py`, `workspace_ops.py`, `xlsx.py`, `migrations/`, `routers/`
+- Lane B: `__init__.py`, `api.py`, `auth.py`, `autoscore.py`, `db.py`, `demo.py`, `deps.py`, `errors.py`, `main.py`, `migrate.py`, `pdfs.py`, `processing.py`, `purge.py`, `reading.py`, `schemas.py`, `scheme_flow.py`, `schemes_io.py`, `shadow_store.py`, `spa.py`, `state.py`, `storage.py`, `uploads.py`, `views.py`, `workspace_ops.py`, `xlsx.py`, `migrations/`, `routers/`
+- Integrator: `config.py`
 
 ## Public API
-- Only symbols imported by another package or routes are public; preserve existing names unless the contract is approved to change.
+- `api.create_app`, `config.Settings`, `state.execute`/`load`/`audited`/`BookletState`, `db.make_engine`/`make_sessionmaker` and ORM models, `deps` guards (`current_user`, `need`, `exam_for`), `processing.Jobs`, `autoscore.score_booklet`, `reading.read_region`, `migrate.upgrade`.
 
 ## Depends on
-- Follow imports already present in this folder. `karma/` stays independent of web, model and research packages.
+- `karma` rules, `karma_ml.hwr` readers (via `reading.py`), SQLAlchemy, FastAPI.
 
 ## Invariants
-- Authorization is server-side. Booklet writes use state.execute and audited writes. Do not hold write locks during model inference.
-
-- App settings, engine, session factory and jobs live on app state; tests build multiple apps per process. Exam deletion keeps a SQLite backup unless the admin opts out.
-## Do / Don't
-- Do keep changes small and follow `docs/team/COLLABORATION.md`.
-- Don't add private data, credentials, model weights or local absolute paths.
-- Add or update tests for behavior changes.
+- Authorization is server-side. Booklet writes use `state.execute` and audited writes. No write locks during model inference.
+- Settings, engine, session factory and jobs live on app state; tests build multiple apps per process. Exam deletion keeps a SQLite backup unless the admin opts out.
+- Auto-mark (B-4) stores the returned MarkResult in the op payload (Fractions as strings, without timings_ms); replay applies the recorded payload and never calls MarkingService.
 
 ## Test
-- Run the narrowest relevant test, then `scripts/check.ps1` or `scripts/check.sh`.
+- `uv run --frozen python -m pytest -q tests/test_web_api.py tests/test_roles_workflow.py tests/test_route_inventory.py`
 
 ## Last verified
-- 2026-12-21; initial team setup from Phase 1 tree.
+- 2026-12-22; owners and public API checked against code.

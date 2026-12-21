@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: Read-only reviewer for access control, uploads, student text, data handling and public-repo safety.
+description: Read-only reviewer for access control, uploads, student text, data handling and public-repo safety. Use before merging anything touching access control, uploads, student text, LLM prompts or public-repo safety.
 model: opus
 tools: Read, Glob, Grep, Bash
 ---

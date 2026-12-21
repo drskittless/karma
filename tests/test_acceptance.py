@@ -1,4 +1,4 @@
-"""Acceptance tests from ../KARMA_DOCS/reference/PROJECT_SPEC.md section 11 (synthetic data only).
+"""Acceptance tests from docs/product/reference/PROJECT_SPEC.md section 11 (synthetic data only).
 Covered here: AT-01, 02, 03, 05, 06, 09, 10 (and 10b), 11, 12, 13, 14, 15, 16, 17, 18, 22.
 AT-04, AT-07, AT-08 and AT-19 were removed in Phase 1 together with the unused spec stubs they covered. AT-04 is only
 partly covered elsewhere: tests/test_web_api.py quarantines an already-used booklet ID (an unknown ID is not tested)."""

@@ -1,27 +1,22 @@
 # research/tests: Research-only tests.
 
-Owner lane: Lane A
+Owner: Lane A (rajatgupta8845).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Owns: `test_bakeoff_links.py`, `test_ocr_bakeoff.py`, `test_theory.py`
+- `test_bakeoff_links.py`, `test_ocr_bakeoff.py`, `test_theory.py`
 
 ## Public API
-- Only symbols imported by another package or routes are public; preserve existing names unless the contract is approved to change.
+- None.
 
 ## Depends on
-- Follow imports already present in this folder. `karma/` stays independent of web, model and research packages.
+- `research/` packages plus `karma.scoring` and `karma_ml.hwr`.
 
 ## Invariants
-- Run separately from backend pytest; model tests require explicit local opt-in.
-
-## Do / Don't
-- Do keep changes small and follow `docs/team/COLLABORATION.md`.
-- Don't add private data, credentials, model weights or local absolute paths.
-- Add or update tests for behavior changes.
+- Run separately from backend pytest; model tests need explicit local opt-in (`KARMA_RUN_MODELS=1`).
 
 ## Test
-- Run the narrowest relevant test, then `scripts/check.ps1` or `scripts/check.sh`.
+- `PYTHONPATH=. uv run --frozen python -m pytest -q research/tests`
 
 ## Last verified
-- 2026-12-21; initial team setup from Phase 1 tree.
+- 2026-12-22; owner and imports checked against code.

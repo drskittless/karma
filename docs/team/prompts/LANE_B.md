@@ -34,7 +34,8 @@ Codex loads `AGENTS.md` only from the repo root down to where it was started. Th
 - One branch per issue from fresh `origin/main`: `parthmehrotra-py/<issue#>-<slug>`. Rebase daily. Keep PRs to about 400 lines or fewer. Close the issue from the PR.
 - Before every push, `scripts/check.ps1` must be green.
 - **Golden snapshots:** if you change routes, OpenAPI or permissions, update `tests/golden/` in the **same PR** and explain why.
-- **Build requests through the frozen adapter.** For booklet answers, use the current `DocumentPage.view_sha` and answer-region box, fetch the oriented page through `karma_web.storage.read`, crop it to PNG and pass it to `karma/contracts/scheme_adapter.py`. Do not build a parallel scheme conversion.
+- **Build requests through the frozen adapter.** For booklet answers, use the current `DocumentPage.view_sha` and answer-region box, fetch the oriented page through `karma_web.storage.read`, crop it to PNG and pass it to `karma/contracts/scheme_adapter.py`. Do not build a parallel scheme conversion. If the adapter raises (`ValueError`/`SchemeError`) or the service fails, route the item to the teacher with the reason, never 0.
+- **Auto-marks replay from the log.** B-4 stores the returned `MarkResult` in the op payload (Fractions as strings, without `timings_ms`). Replay applies the recorded payload and never calls `MarkingService`.
 - **Migrations:** create them only through Alembic, keep a single head (CI checks), and test downgrade -1 then upgrade.
 - **Invariants you must keep:**
   - AI marks are recorded ops in the command log, carrying model, version, threshold and evidence. They are audited and teacher-overridable.
@@ -56,14 +57,14 @@ Work on one issue per worktree (`git worktree add ../karma-wt/<issue#> -b parthm
 
 ## Your issues
 Work in this order (details in PHASE2_SPLIT §5):
-1. **B-1:** core audit fixes.
-2. **B-2:** processing robustness and inference timeout.
-3. **B-4:** auto-mark mode. Use the fake service.
-4. **B-5:** `POST /api/mark-question`.
-5. **B-6:** UI.
-6. **B-7:** Demo A acceptance test with the fake service.
-7. **X-1:** after Lane A's A-2 and A-4 merge, wire in the real service.
-8. **B-3 (stretch):** durable SQLite job table.
+1. **B-1 (#13):** [core audit fixes](https://github.com/drskittless/karma/issues/13).
+2. **B-2 (#14):** [processing robustness and inference timeout](https://github.com/drskittless/karma/issues/14).
+3. **B-4 (#16):** [auto-mark mode](https://github.com/drskittless/karma/issues/16). Use the fake service.
+4. **B-5 (#17):** [`POST /api/mark-question`](https://github.com/drskittless/karma/issues/17).
+5. **B-6 (#18):** [UI](https://github.com/drskittless/karma/issues/18).
+6. **B-7 (#19):** [Demo A acceptance test with the fake service](https://github.com/drskittless/karma/issues/19).
+7. **X-1 (#20):** [after Lane A's A-2 and A-4 merge, wire in the real service](https://github.com/drskittless/karma/issues/20).
+8. **B-3 (#15, stretch):** [durable SQLite job table](https://github.com/drskittless/karma/issues/15).
 
 Use the GitHub MCP (configured in `.codex/config.toml`, with your token in the `GITHUB_PERSONAL_ACCESS_TOKEN` env var) or `gh` for issues and PRs.
 

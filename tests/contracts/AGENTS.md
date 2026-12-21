@@ -21,7 +21,7 @@ Agent: integrator; qa-tester for assigned contract test work.
 - Cover exact fractions, OR routing, missing/ambiguous input and step-award bounds.
 
 ## Test
-- `uv run --frozen pytest -q tests/contracts`
+- `uv run --frozen python -m pytest -q tests/contracts`
 
 ## Last verified
 - 2026-12-21; initial contract freeze.

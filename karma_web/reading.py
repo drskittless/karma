@@ -1,7 +1,7 @@
 """Raw machine reading of an answer region (D20). Output is shown beside the ink for the examiner to confirm.
 
 It is never a mark, never used by the shadow scorer until the examiner confirms it, and its accuracy on real
-handwriting is unmeasured (../KARMA_DOCS/reference/HANDWRITING_SAMPLES.md). If the model is unavailable, manual transcription
+handwriting is unmeasured (docs/product/reference/HANDWRITING_SAMPLES.md). If the model is unavailable, manual transcription
 keeps working.
 """
 from __future__ import annotations

@@ -1,28 +1,24 @@
 # frontend: React, React Router, Vite and TypeScript SPA.
 
-Owner lane: Lane B
+Owner: Lane B (parthmehrotra-py), except `package.json` and `package-lock.json` (integrator, drskittless).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Owns: `.gitignore`, `index.html`, `package-lock.json`, `package.json`, `tsconfig.json`, `vite.config.ts`, `src/`
+- Lane B: `.gitignore`, `index.html`, `tsconfig.json`, `vite.config.ts`, `src/`
+- Integrator: `package-lock.json`, `package.json`
 
 ## Public API
-- Only symbols imported by another package or routes are public; preserve existing names unless the contract is approved to change.
+- None; the SPA is served by `karma_web/spa.py`.
 
 ## Depends on
-- Follow imports already present in this folder. `karma/` stays independent of web, model and research packages.
+- JSON API in `karma_web/routers/`; Vite proxies `/api`.
 
 ## Invariants
-- API calls go through src/lib/api.ts. Server permissions are authoritative; UI visibility is not authorization.
-
-- `src/lib/auth.tsx` permissions mirror `karma/access.py`. Keep existing examiner/reviewer JSON keys until an approved API rename; Vite proxies `/api`.
-## Do / Don't
-- Do keep changes small and follow `docs/team/COLLABORATION.md`.
-- Don't add private data, credentials, model weights or local absolute paths.
-- Add or update tests for behavior changes.
+- API calls go through `src/lib/api.ts`. Server permissions are authoritative; UI visibility is not authorization.
+- `src/lib/auth.tsx` permissions mirror `karma/access.py`. Keep existing examiner/reviewer JSON keys until an approved API rename.
 
 ## Test
-- Run the narrowest relevant test, then `scripts/check.ps1` or `scripts/check.sh`.
+- `cd frontend; npm run typecheck; npm test`
 
 ## Last verified
-- 2026-12-21; initial team setup from Phase 1 tree.
+- 2026-12-22; owners checked against ownership list.

@@ -1,5 +1,5 @@
 """Three-role workflow (D27): Admin, Teacher, Scanner. Synthetic data only. Numbers refer to the acceptance list in
-../KARMA_DOCS/reference/PROJECT_SPEC.md section 11 (the former KARMA_PROJECT.md §9 list)."""
+docs/product/reference/PROJECT_SPEC.md section 11 (the former KARMA_PROJECT.md §9 list)."""
 from __future__ import annotations
 
 import io

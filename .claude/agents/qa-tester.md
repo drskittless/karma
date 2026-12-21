@@ -1,6 +1,6 @@
 ---
 name: qa-tester
-description: Designs and implements focused acceptance and regression tests for an assigned lane.
+description: Designs and implements focused acceptance and regression tests for an assigned lane. Use when writing or running tests for a finished step.
 model: sonnet
 tools: Read, Edit, Write, Glob, Grep, Bash
 ---

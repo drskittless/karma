@@ -8,6 +8,7 @@ uv run --frozen python -m pytest -q research/tests
 uv run --frozen python scripts/check_migrations.py
 (cd frontend && npm ci && npm run typecheck && npm test && npm run build)
 uv run --frozen python scripts/check_models.py
-python scripts/check_context_files.py
-python scripts/check_codeowners.py
-python scripts/check_forbidden_files.py
+uv run --frozen python scripts/check_context_files.py
+uv run --frozen python scripts/check_codeowners.py
+uv run --frozen python scripts/check_forbidden_files.py
+uv run --frozen python scripts/build_decision_index.py --check

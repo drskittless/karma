@@ -1,27 +1,22 @@
 # research/ocr_bakeoff: OCR candidate evaluation.
 
-Owner lane: Lane A
+Owner: Lane A (rajatgupta8845).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Owns: `__init__.py`, `candidates.py`, `make_pages.py`, `run.py`, `score.py`
+- `__init__.py`, `candidates.py`, `make_pages.py`, `run.py`, `score.py`
 
 ## Public API
-- Only symbols imported by another package or routes are public; preserve existing names unless the contract is approved to change.
+- `score`: `align`, `auroc`, `equation_truth`, `equivalent`, `normalise` (imported by research tests).
 
 ## Depends on
-- Follow imports already present in this folder. `karma/` stays independent of web, model and research packages.
+- Optional research dependencies from `research/requirements.txt`.
 
 ## Invariants
 - Record data source and exact metrics; no claims beyond observed measurements.
 
-## Do / Don't
-- Do keep changes small and follow `docs/team/COLLABORATION.md`.
-- Don't add private data, credentials, model weights or local absolute paths.
-- Add or update tests for behavior changes.
-
 ## Test
-- Run the narrowest relevant test, then `scripts/check.ps1` or `scripts/check.sh`.
+- `PYTHONPATH=. uv run --frozen python -m pytest -q research/tests/test_ocr_bakeoff.py`
 
 ## Last verified
-- 2026-12-21; initial team setup from Phase 1 tree.
+- 2026-12-22; owner and exports checked against code.

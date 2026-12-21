@@ -1,6 +1,6 @@
 ---
 name: git-clerk
-description: Handles scoped local Git tasks and prepares GitHub issues or PRs when explicitly authorized.
+description: Handles scoped local Git tasks and prepares GitHub issues or PRs when explicitly authorized. Use for branches, staging exact file lists, commits and opening PRs.
 model: sonnet
 tools: Read, Glob, Grep, Bash
 ---

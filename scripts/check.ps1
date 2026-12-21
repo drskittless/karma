@@ -20,9 +20,11 @@ if ($LASTEXITCODE -ne 0) { throw 'frontend build failed' }
 Pop-Location
 uv run --frozen python scripts/check_models.py
 if ($LASTEXITCODE -ne 0) { throw 'model manifest check failed' }
-python scripts/check_context_files.py
+uv run --frozen python scripts/check_context_files.py
 if ($LASTEXITCODE -ne 0) { throw 'context check failed' }
-python scripts/check_codeowners.py
+uv run --frozen python scripts/check_codeowners.py
 if ($LASTEXITCODE -ne 0) { throw 'CODEOWNERS check failed' }
-python scripts/check_forbidden_files.py
+uv run --frozen python scripts/check_forbidden_files.py
 if ($LASTEXITCODE -ne 0) { throw 'forbidden-file check failed' }
+uv run --frozen python scripts/build_decision_index.py --check
+if ($LASTEXITCODE -ne 0) { throw 'decision index is stale; run scripts/build_decision_index.py' }

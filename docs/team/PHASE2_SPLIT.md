@@ -96,7 +96,7 @@ class MarkingService(Protocol):
 
 ### Frozen scheme adapter
 
-`karma/contracts/scheme_adapter.py` is integrator-owned and is the only supported conversion from the signed application `Scheme` into `MarkRequest`. It converts `ticks * Scheme.tick` to exact `Fraction` marks, takes exactly one option per request, preserves prerequisites and `carry_forward`, and accepts the approved answer-region image/text from the workflow. It maps `check_method == "choice"` to `mcq`; maths steps with a check result map to `maths_value` unless an explicit mapping selects `maths_expr`; prose rubric steps map to `point`; `exact` is used only by an explicit scheme mapping. Unknown or ambiguous mappings fail closed to teacher routing. Questions with multiple options retain an `or_group` marker and route to teacher. Adapter fixtures cover fractions, prerequisites, carry-forward, single and multiple options, missing regions and unsupported kinds.
+`karma/contracts/scheme_adapter.py` is integrator-owned and is the only supported conversion from the signed application `Scheme` into `MarkRequest`. It converts `ticks * Scheme.tick` to exact `Fraction` marks, takes exactly one option per request, preserves prerequisites and `carry_forward`, and accepts the approved answer-region image/text from the workflow. It maps `check_method == "choice"` to `mcq`; maths steps with a check result map to `maths_value`, or to `maths_expr` when the step also has a `check_method` (an explicit override wins); prose rubric steps map to `point`; `exact` is used only by an explicit scheme mapping. Unknown or ambiguous mappings raise `ValueError`/`SchemeError`; **the caller (Lane B) must catch these and route the item to the teacher, never score it 0.** Questions with multiple options retain an `or_group` marker and route to teacher. Adapter fixtures cover fractions, prerequisites, carry-forward, single and multiple options, missing regions and unsupported kinds.
 
 ### Ground-truth format (integrator writes; Lane A reads; stored only in `KARMA_DATA/groundtruth/`, never in git)
 
@@ -176,6 +176,8 @@ The critical path is contract/adapter → B-4 → X-1 (which also waits for A-2 
   - Machine-set marks become command-log ops tagged with model, version, threshold and evidence. They are audited and teacher-overridable, and teacher sign-off is still required.
   - Build `MarkRequest` with the frozen `SchemeAdapter`. Resolve `DocumentPage.view_sha` for the current page revision, read it with `karma_web.storage.read`, crop the normalized answer-region box to PNG, and pass those bytes to the adapter.
   - `autoscore.py` calls `MarkingService`, using the fake for now.
+  - **Replay rule:** the op payload stores the returned `MarkResult` (Fractions as strings, without `timings_ms`). Replay applies the recorded payload and **never** calls `MarkingService`, so stored logs replay identically whatever the model does later.
+  - An adapter error or a service exception routes the item to the teacher with the reason recorded. It never scores 0.
 - **B-5:** `POST /api/mark-question` for the Demo C HTTP endpoint, teacher/admin only. Update the golden snapshots in the same PR.
 - **B-6:** UI.
   - Exam auto-mark toggle.

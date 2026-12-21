@@ -1,27 +1,22 @@
 # research/layout: Document layout model experiments.
 
-Owner lane: Lane A
+Owner: Lane A (rajatgupta8845).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Owns: `__init__.py`, `export_onnx.py`, `train_doclaynet.py`
+- `__init__.py`, `export_onnx.py`, `train_doclaynet.py`
 
 ## Public API
-- Only symbols imported by another package or routes are public; preserve existing names unless the contract is approved to change.
+- None; run as scripts.
 
 ## Depends on
-- Follow imports already present in this folder. `karma/` stays independent of web, model and research packages.
+- Optional research dependencies from `research/requirements.txt`.
 
 ## Invariants
 - Research outputs do not enter production without measured validation.
 
-## Do / Don't
-- Do keep changes small and follow `docs/team/COLLABORATION.md`.
-- Don't add private data, credentials, model weights or local absolute paths.
-- Add or update tests for behavior changes.
-
 ## Test
-- Run the narrowest relevant test, then `scripts/check.ps1` or `scripts/check.sh`.
+- No dedicated tests; `PYTHONPATH=. uv run --frozen python -m pytest -q research/tests` covers the rest of research.
 
 ## Last verified
-- 2026-12-21; initial team setup from Phase 1 tree.
+- 2026-12-22; owner checked against ownership list.

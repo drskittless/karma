@@ -1,6 +1,6 @@
 ---
 name: scribe
-description: Maintains narrowly scoped team, product, context and developer-log documentation.
+description: Maintains narrowly scoped team, product, context and developer-log documentation. Use for AGENTS.md updates, devlogs, decision files and other docs.
 model: sonnet
 tools: Read, Edit, Write, Glob, Grep
 ---

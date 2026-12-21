@@ -1,3 +1,4 @@
+# Every rule includes @drskittless so the integrator can always review (an author can never be the sole code owner).
 * @drskittless
 
 # Phase 2 lanes
@@ -6,7 +7,6 @@
 /karma_ml/ @drskittless @rajatgupta8845
 /eval/ @drskittless @rajatgupta8845
 /research/ @drskittless @rajatgupta8845
-/scripts/groundtruth/ @drskittless @rajatgupta8845
 /tests/engine/ @drskittless @rajatgupta8845
 /tests/test_recognizers_lines.py @drskittless @rajatgupta8845
 /tests/test_latex_linear.py @drskittless @rajatgupta8845
@@ -20,6 +20,8 @@
 /karma/domain.py @drskittless @parthmehrotra-py
 /karma/access.py @drskittless @parthmehrotra-py
 /karma_web/ @drskittless @parthmehrotra-py
+/karma_web/migrations/ @drskittless @parthmehrotra-py
+/karma_web/config.py @drskittless
 /frontend/ @drskittless @parthmehrotra-py
 /tests/workflow/ @drskittless @parthmehrotra-py
 /tests/test_autoscore.py @drskittless @parthmehrotra-py
@@ -33,6 +35,7 @@
 /tests/test_config_limits.py @drskittless @parthmehrotra-py
 /tests/test_acceptance.py @drskittless @parthmehrotra-py
 /tests/test_scheme_marks.py @drskittless @parthmehrotra-py
+/tests/golden/ @drskittless @parthmehrotra-py
 
 # Frozen/shared setup and cross-lane work
 /karma/contracts/ @drskittless
@@ -43,18 +46,26 @@
 /tests/test_paths.py @drskittless
 /docs/team/ @drskittless
 /docs/memory/STATUS.md @drskittless
-/docs/memory/devlog/rajatgupta8845/ @rajatgupta8845
-/docs/memory/devlog/parthmehrotra-py/ @parthmehrotra-py
+/docs/memory/devlog/rajatgupta8845/ @drskittless @rajatgupta8845
+/docs/memory/devlog/parthmehrotra-py/ @drskittless @parthmehrotra-py
 /docs/memory/devlog/drskittless/ @drskittless
 /karma/paths.py @drskittless
 /karma/fixtures/ @drskittless
 /pyproject.toml @drskittless
 /uv.lock @drskittless
 /requirements*.txt @drskittless
-/frontend/package*.json @drskittless
+/frontend/package.json @drskittless
+/frontend/package-lock.json @drskittless
 /.github/ @drskittless
 /.claude/ @drskittless
 /.codex/ @drskittless
 /.mcp.json @drskittless
+/.gitignore @drskittless
+/.node-version @drskittless
+/.python-version @drskittless
+/scripts/ @drskittless
 /AGENTS.md @drskittless
 /CLAUDE.md @drskittless
+
+# Lane A path inside integrator-owned scripts/ (must stay after /scripts/)
+/scripts/groundtruth/ @drskittless @rajatgupta8845

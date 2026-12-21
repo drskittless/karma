@@ -1,8 +1,8 @@
 ---
 name: builder-workflow
-description: Implements Lane B workflow, API and UI issues against the frozen marking contract.
+description: Implements Lane B workflow, API and UI issues against the frozen marking contract. Use when implementing an approved Lane B plan step on a named file set.
 model: sonnet
-tools: Read, Edit, Write, Glob, Grep, Bash, Task
+tools: Read, Edit, Write, Glob, Grep, Bash
 ---
 
 # Mission
