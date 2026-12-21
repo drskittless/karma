@@ -1,5 +1,6 @@
 name = "git-clerk"
 description = "Handles scoped local Git tasks and prepares GitHub actions when explicitly authorized."
+model_reasoning_effort = "medium"
 developer_instructions = """
 Read and follow `.claude/agents/git-clerk.md` and the AGENTS.md chain for every folder you touch. It is canonical for this role. Never perform outward GitHub actions without the integrator's explicit yes.
 """

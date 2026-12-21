@@ -1,6 +1,6 @@
 # KARMA technical docs
 
-Concise, current reference for the code in this repository. Product docs (overview, workflow, status, roadmap, decisions K1-K15) live outside the repo in `..\KARMA_DOCS`; they win where the two conflict.
+Concise, current reference for the code in this repository. Product docs (overview, workflow, status, roadmap, decisions) live in `docs/product/`, team rules in `docs/team/` and shared memory in `docs/memory/`; product docs win where they conflict with this technical reference.
 
 | File | Contents |
 |---|---|
@@ -11,4 +11,4 @@ Concise, current reference for the code in this repository. Product docs (overvi
 | [MODELS_AND_DATA.md](MODELS_AND_DATA.md) | KARMA_DATA layout, models, licences, data rules |
 | [DECISIONS.md](DECISIONS.md) | Decisions still in force |
 
-Full decision history: `..\KARMA_DOCS\reference\DECISIONS_D1-D41.md`. Experiments live in `research/` (see `research/README.md`).
+Full decision history: `docs/product/reference/DECISIONS_D1-D41.md`. Experiments live in `research/` (see `research/README.md`).

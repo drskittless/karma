@@ -65,6 +65,11 @@ class MarkingService(Protocol):
 
 def validate_result(req: MarkRequest, result: MarkResult) -> None:
     """Raise ValueError if a service result violates the frozen structural contract."""
+    # Marks are exact: floats compare equal to Fractions (Fraction(3, 2) == 1.5), so check types explicitly.
+    if not isinstance(result.max_marks, Fraction) or (result.marks is not None and not isinstance(result.marks, Fraction)):
+        raise ValueError("marks and max_marks must be Fraction")
+    if any(not isinstance(award.awarded, Fraction) for award in result.steps):
+        raise ValueError("step awards must be Fraction")
     if result.question_id != req.question_id or result.max_marks != req.max_marks:
         raise ValueError("result question or maximum does not match request")
     if not 0.0 <= result.confidence <= 1.0 or not 0.0 <= result.threshold <= 1.0:

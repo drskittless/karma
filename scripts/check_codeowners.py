@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FILE = ROOT / ".github" / "CODEOWNERS"
+INTEGRATOR = "@drskittless"
 HANDLE = re.compile(r"^@[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
 
 
@@ -25,6 +26,8 @@ def main() -> int:
             errors.append(f"line {number}: path pattern must start with / or be *")
         if ".." in pattern or not owners:
             errors.append(f"line {number}: invalid path or missing owner")
+        if owners and INTEGRATOR not in owners:
+            errors.append(f"line {number}: {pattern} must include {INTEGRATOR}; a PR author must never be the sole code owner")
         for owner in owners:
             if not HANDLE.fullmatch(owner):
                 errors.append(f"line {number}: invalid owner handle {owner!r}")

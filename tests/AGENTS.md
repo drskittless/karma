@@ -1,28 +1,24 @@
 # tests: Backend tests and shared test fixtures.
 
-Owner lane: Lane A/B by file; integrator owns shared and cross-lane files
+Owner: mixed by file; see Owns.
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Owns: `conftest.py`, `test_acceptance.py`, `test_autoscore.py`, `test_config_limits.py`, `test_documents.py`, `test_exam_reader.py`, `test_latex_linear.py`, `test_markers.py`, `test_maths_limits.py`, `test_maths_stage.py`, `test_paths.py`, `test_recognizers_lines.py`, `test_roles_workflow.py`, `test_route_inventory.py`, `test_scheme_marks.py`, `test_scoring.py`, `test_spa.py`, `test_texteller_reader.py`, `test_web_api.py`, `golden/`
+- Integrator (drskittless): `conftest.py`, `contracts/`, and the cross-lane tests `test_maths_stage.py`, `test_texteller_reader.py`, `test_paths.py`
+- Lane A (rajatgupta8845): `test_latex_linear.py`, `test_maths_limits.py`, `test_recognizers_lines.py`, `test_scoring.py`, `engine/` (when added)
+- Lane B (parthmehrotra-py): `test_acceptance.py`, `test_autoscore.py`, `test_config_limits.py`, `test_documents.py`, `test_exam_reader.py`, `test_markers.py`, `test_roles_workflow.py`, `test_route_inventory.py`, `test_scheme_marks.py`, `test_spa.py`, `test_web_api.py`, `golden/` (exclusive), `workflow/` (when added)
 
 ## Public API
-- Only symbols imported by another package or routes are public; preserve existing names unless the contract is approved to change.
+- `conftest.py` fixtures shared by all tests.
 
 ## Depends on
-- Follow imports already present in this folder. `karma/` stays independent of web, model and research packages.
+- `karma`, `karma_web`, `karma_ml` under test.
 
 ## Invariants
-- Synthetic data and scratch databases only. Tests must not require private models unless explicitly gated.
-
-- Integrator owns `conftest.py`, `test_maths_stage.py` and `test_texteller_reader.py` because they cross lane boundaries.
-## Do / Don't
-- Do keep changes small and follow `docs/team/COLLABORATION.md`.
-- Don't add private data, credentials, model weights or local absolute paths.
-- Add or update tests for behavior changes.
+- Synthetic data and scratch databases only. Tests must not need private models unless explicitly gated.
 
 ## Test
-- Run the narrowest relevant test, then `scripts/check.ps1` or `scripts/check.sh`.
+- `uv run --frozen python -m pytest -q tests/test_acceptance.py` (narrow); full suite `uv run --frozen python -m pytest -q`.
 
 ## Last verified
-- 2026-12-21; initial team setup from Phase 1 tree.
+- 2026-12-22; owners checked against ownership list.

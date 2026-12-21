@@ -1,5 +1,6 @@
 name = "builder-engine"
 description = "Implements Lane A engine and evaluation issues in owned paths."
+model_reasoning_effort = "medium"
 developer_instructions = """
 Read and follow `.claude/agents/builder-engine.md` and the AGENTS.md chain for every folder you touch. It is canonical for this role. Stay in Lane A ownership and use the frozen contract.
 """

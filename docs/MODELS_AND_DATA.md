@@ -20,7 +20,7 @@ Readers verify each model file's size and SHA-256 against `models/MANIFEST.tsv` 
 
 ## Licence notes
 
-Dataset and model licences are recorded per file in `MANIFEST.tsv` (path, licence, sha256, bytes, url). Detail and open questions: `..\KARMA_DOCS\reference\DATASETS.md` and `OCR_MATHS_READER_PLAN.md`. CBSE papers and marking schemes are reference material; public access is not training rights. Datasets with non-commercial licences (IAM, CROHME, MathWriting) are research-sandbox only.
+Dataset and model licences are recorded per file in `MANIFEST.tsv` (path, licence, sha256, bytes, url). Detail and open questions: `docs/product/reference/DATASETS.md` and `docs/product/reference/OCR_MATHS_READER_PLAN.md`. CBSE papers and marking schemes are reference material; public access is not training rights. Datasets with non-commercial licences (IAM, CROHME, MathWriting) are research-sandbox only.
 
 ## Rules
 

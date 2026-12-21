@@ -1,28 +1,23 @@
 # karma/capture: Booklet capture and page reconciliation.
 
-Owner lane: Lane B
+Owner: Lane B (parthmehrotra-py).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Owns: `__init__.py`, `reconcile.py`
+- `__init__.py`, `reconcile.py`
 
 ## Public API
-- Only symbols imported by another package or routes are public; preserve existing names unless the contract is approved to change.
+- `reconcile`, `BookletCapture`, `Discrepancy`, `Kind`, `ReleaseBlocked`.
 
 ## Depends on
-- Follow imports already present in this folder. `karma/` stays independent of web, model and research packages.
+- `karma.audit`, `karma.domain`. Never import web, ML or research packages.
 
 ## Invariants
 - Discrepancies block release. Rescans supersede old pages and invalidate dependent marks.
-
-- Deferred release/rescan findings are listed in `docs/product/audit/A2_CORE_LOGIC_CORRECTNESS.md`; fix only under an owned Lane B issue.
-## Do / Don't
-- Do keep changes small and follow `docs/team/COLLABORATION.md`.
-- Don't add private data, credentials, model weights or local absolute paths.
-- Add or update tests for behavior changes.
+- Deferred release/rescan findings are in `docs/product/audit/A2_CORE_LOGIC_CORRECTNESS.md`; fix only under an owned Lane B issue.
 
 ## Test
-- Run the narrowest relevant test, then `scripts/check.ps1` or `scripts/check.sh`.
+- `uv run --frozen python -m pytest -q tests/test_acceptance.py`
 
 ## Last verified
-- 2026-12-21; initial team setup from Phase 1 tree.
+- 2026-12-22; owners and public API checked against code.

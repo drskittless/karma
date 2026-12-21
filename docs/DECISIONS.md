@@ -1,6 +1,6 @@
 # Decisions still in force
 
-Product decisions K1-K15 (proof of concept, automated marking with teacher fallback, local models only, tech stack kept): `..\KARMA_DOCS\04_DECISIONS.md`. Full repo history D1-D41: `..\KARMA_DOCS\reference\DECISIONS_D1-D41.md`.
+Product decisions K1-K15 (proof of concept, automated marking with teacher fallback, local models only, tech stack kept): `docs/product/04_DECISIONS.md` (one file per decision in `docs/memory/decisions/`). Full repo history D1-D41: `docs/product/reference/DECISIONS_D1-D41.md`.
 
 | Decision | Rule |
 |---|---|

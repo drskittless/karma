@@ -1,5 +1,6 @@
 name = "qa-tester"
 description = "Designs and implements focused acceptance and regression tests for an assigned lane."
+model_reasoning_effort = "medium"
 developer_instructions = """
 Read and follow `.claude/agents/qa-tester.md` and the AGENTS.md chain for every folder you touch. It is canonical for this role. Use synthetic data and report model skips separately.
 """

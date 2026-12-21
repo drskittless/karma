@@ -1,28 +1,23 @@
 # karma_web/routers: FastAPI routes grouped by domain.
 
-Owner lane: Lane B
+Owner: Lane B (parthmehrotra-py).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Owns: `__init__.py`, `auth.py`, `capture.py`, `documents.py`, `exams.py`, `machine.py`, `marking.py`, `results.py`, `schemes.py`, `system.py`, `users.py`
+- `__init__.py`, `auth.py`, `capture.py`, `documents.py`, `exams.py`, `machine.py`, `marking.py`, `results.py`, `schemes.py`, `system.py`, `users.py`
 
 ## Public API
-- Only symbols imported by another package or routes are public; preserve existing names unless the contract is approved to change.
+- One `router` per module, included by `karma_web/api.py`. Handler names define OpenAPI operation IDs.
 
 ## Depends on
-- Follow imports already present in this folder. `karma/` stays independent of web, model and research packages.
+- `karma_web` deps/state/db and `karma` rules.
 
 ## Invariants
-- Use permission dependencies and exam-scoped guards. Route/OpenAPI changes require reviewed golden updates.
-
-- Keep handler names stable because they define OpenAPI operation IDs. Preserve router inclusion order and mount the SPA catch-all last.
-## Do / Don't
-- Do keep changes small and follow `docs/team/COLLABORATION.md`.
-- Don't add private data, credentials, model weights or local absolute paths.
-- Add or update tests for behavior changes.
+- Use permission dependencies and exam-scoped guards. Route/OpenAPI changes need reviewed golden updates.
+- Keep handler names stable. Preserve router inclusion order; mount the SPA catch-all last.
 
 ## Test
-- Run the narrowest relevant test, then `scripts/check.ps1` or `scripts/check.sh`.
+- `uv run --frozen python -m pytest -q tests/test_route_inventory.py tests/test_web_api.py`
 
 ## Last verified
-- 2026-12-21; initial team setup from Phase 1 tree.
+- 2026-12-22; owners checked against code.

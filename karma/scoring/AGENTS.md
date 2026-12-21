@@ -1,28 +1,25 @@
 # karma/scoring: Bounded maths verification, LaTeX conversion and hidden proposals.
 
-Owner lane: Lane A
+Owner: Lane A (rajatgupta8845).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Owns: `__init__.py`, `latex.py`, `maths.py`, `shadow.py`
+- `__init__.py`, `latex.py`, `maths.py`, `shadow.py`
 
 ## Public API
-- Only symbols imported by another package or routes are public; preserve existing names unless the contract is approved to change.
+- `latex`: `to_linear`, `try_linear`.
+- `maths`: `verify_step`, `StepVerdict`, `Status`, `parse`, `parse_chain`, `equal`, `Unsupported`, `InvalidMaths`.
+- `shadow`: `ShadowLog`, `Proposal`, `Hidden`.
 
 ## Depends on
-- Follow imports already present in this folder. `karma/` stays independent of web, model and research packages.
+- sympy; `latex.py` uses `maths.py`. Never import web, ML or research packages.
 
 ## Invariants
-- Never eval student text. Unsupported or ambiguous inputs refer; proposals do not change official marks.
-
-- Deferred parser findings are listed in `docs/product/audit/A2_CORE_LOGIC_CORRECTNESS.md`; unsupported values must return REFER.
-## Do / Don't
-- Do keep changes small and follow `docs/team/COLLABORATION.md`.
-- Don't add private data, credentials, model weights or local absolute paths.
-- Add or update tests for behavior changes.
+- Never eval student text. Unsupported or ambiguous input must return REFER; proposals never change official marks.
+- Deferred parser findings are in `docs/product/audit/A2_CORE_LOGIC_CORRECTNESS.md`.
 
 ## Test
-- Run the narrowest relevant test, then `scripts/check.ps1` or `scripts/check.sh`.
+- `uv run --frozen python -m pytest -q tests/test_scoring.py tests/test_latex_linear.py tests/test_maths_limits.py`
 
 ## Last verified
-- 2026-12-21; initial team setup from Phase 1 tree.
+- 2026-12-22; owners and public API checked against code.

@@ -9,7 +9,7 @@ Transcribed from the official marking scheme, page 4 of 12:
   (B) 230 = 6 + (n-1)7 gives n = 33            [1]
       Middle term = t17 = 6 + (16)(7) = 118    [1]
 Development use only. The choice rule is REFER until the authority confirms the actual OR instruction
-(../KARMA_DOCS/reference/PROJECT_SPEC.md, open question 8).
+(docs/product/reference/PROJECT_SPEC.md, open question 8).
 """
 from __future__ import annotations
 

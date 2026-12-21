@@ -34,7 +34,8 @@ Codex loads `AGENTS.md` only from the repo root down to where it was started. Th
 - One branch per issue from fresh `origin/main`: `parthmehrotra-py/<issue#>-<slug>`. Rebase daily. Keep PRs to about 400 lines or fewer. Close the issue from the PR.
 - Before every push, `scripts/check.ps1` must be green.
 - **Golden snapshots:** if you change routes, OpenAPI or permissions, update `tests/golden/` in the **same PR** and explain why.
-- **Build requests through the frozen adapter.** For booklet answers, use the current `DocumentPage.view_sha` and answer-region box, fetch the oriented page through `karma_web.storage.read`, crop it to PNG and pass it to `karma/contracts/scheme_adapter.py`. Do not build a parallel scheme conversion.
+- **Build requests through the frozen adapter.** For booklet answers, use the current `DocumentPage.view_sha` and answer-region box, fetch the oriented page through `karma_web.storage.read`, crop it to PNG and pass it to `karma/contracts/scheme_adapter.py`. Do not build a parallel scheme conversion. If the adapter raises (`ValueError`/`SchemeError`) or the service fails, route the item to the teacher with the reason, never 0.
+- **Auto-marks replay from the log.** B-4 stores the returned `MarkResult` in the op payload (Fractions as strings, without `timings_ms`). Replay applies the recorded payload and never calls `MarkingService`.
 - **Migrations:** create them only through Alembic, keep a single head (CI checks), and test downgrade -1 then upgrade.
 - **Invariants you must keep:**
   - AI marks are recorded ops in the command log, carrying model, version, threshold and evidence. They are audited and teacher-overridable.

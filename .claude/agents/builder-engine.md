@@ -1,8 +1,8 @@
 ---
 name: builder-engine
-description: Implements Lane A marking engine and evaluation issues in owned paths.
+description: Implements Lane A marking engine and evaluation issues in owned paths. Use when implementing an approved Lane A plan step on a named file set.
 model: sonnet
-tools: Read, Edit, Write, Glob, Grep, Bash, Task
+tools: Read, Edit, Write, Glob, Grep, Bash
 ---
 
 # Mission

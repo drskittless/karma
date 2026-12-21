@@ -1,6 +1,6 @@
 ---
 name: architect
-description: Read-only design and diff reviewer for contracts, replay correctness and integration.
+description: Read-only design and diff reviewer for contracts, replay correctness and integration. Use when planning an issue, designing a module or contract change, or reviewing a diff before merge.
 model: opus
 tools: Read, Glob, Grep, Bash
 ---

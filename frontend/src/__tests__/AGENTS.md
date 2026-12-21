@@ -1,27 +1,22 @@
 # frontend/src/__tests__: Vitest and Testing Library frontend tests.
 
-Owner lane: Lane B
+Owner: Lane B (parthmehrotra-py).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Owns: `documents.test.tsx`, `fixtures.ts`, `login.test.tsx`, `review.test.tsx`, `roles.test.tsx`, `setup.ts`, `ui.test.tsx`
+- `documents.test.tsx`, `fixtures.ts`, `login.test.tsx`, `review.test.tsx`, `roles.test.tsx`, `setup.ts`, `ui.test.tsx`
 
 ## Public API
-- Only symbols imported by another package or routes are public; preserve existing names unless the contract is approved to change.
+- None; `fixtures.ts` and `setup.ts` are shared by the tests here.
 
 ## Depends on
-- Follow imports already present in this folder. `karma/` stays independent of web, model and research packages.
+- `../components/`, `../pages/`, `../lib/`.
 
 ## Invariants
-- Use synthetic data; keep tests deterministic and update them with UI behavior.
-
-## Do / Don't
-- Do keep changes small and follow `docs/team/COLLABORATION.md`.
-- Don't add private data, credentials, model weights or local absolute paths.
-- Add or update tests for behavior changes.
+- Synthetic data only; deterministic tests; update with UI behavior.
 
 ## Test
-- Run the narrowest relevant test, then `scripts/check.ps1` or `scripts/check.sh`.
+- `cd frontend; npm test`
 
 ## Last verified
-- 2026-12-21; initial team setup from Phase 1 tree.
+- 2026-12-22; owner checked against ownership list.

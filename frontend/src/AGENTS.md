@@ -1,27 +1,22 @@
 # frontend/src: Frontend source code.
 
-Owner lane: Lane B
+Owner: Lane B (parthmehrotra-py).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Owns: `index.css`, `main.tsx`, `__tests__/`, `components/`, `lib/`, `pages/`
+- `index.css`, `main.tsx`, `__tests__/`, `components/`, `lib/`, `pages/`
 
 ## Public API
-- Only symbols imported by another package or routes are public; preserve existing names unless the contract is approved to change.
+- None at this level; see `lib/AGENTS.md` for the shared API/auth helpers.
 
 ## Depends on
-- Follow imports already present in this folder. `karma/` stays independent of web, model and research packages.
+- Backend JSON API via `lib/api.ts`.
 
 ## Invariants
-- Keep JSON names and permission identifiers aligned with backend contracts.
-
-## Do / Don't
-- Do keep changes small and follow `docs/team/COLLABORATION.md`.
-- Don't add private data, credentials, model weights or local absolute paths.
-- Add or update tests for behavior changes.
+- Keep JSON names and permission identifiers aligned with the backend.
 
 ## Test
-- Run the narrowest relevant test, then `scripts/check.ps1` or `scripts/check.sh`.
+- `cd frontend; npm run typecheck; npm test`
 
 ## Last verified
-- 2026-12-21; initial team setup from Phase 1 tree.
+- 2026-12-22; owner checked against ownership list.

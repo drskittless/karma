@@ -30,3 +30,15 @@ demo_users.txt
 # frontend
 frontend/node_modules/
 frontend/dist/
+
+# data and archives never go in git (the repo is public)
+KARMA_DATA/
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.xlsx
+*.ckpt
+*.h5
+node_modules/
+dist/
