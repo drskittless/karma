@@ -1,0 +1,88 @@
+# How we work together without breaking anything
+
+*Applies to every human and every AI agent (Claude Code or Codex) working in this repo. When this file and an AGENTS.md disagree, this file wins. Changes need an integrator-approved PR.*
+
+## 1. The ten rules
+
+1. **Stay in your lane.** Edit only the paths your lane owns (`docs/team/OWNERSHIP.md`).
+   - If you need a change elsewhere, open a GitHub issue labelled `request` and add `docs/team/requests/REQ-###-slug.md`.
+   - Never "just fix it" in someone else's folder.
+2. **Contracts first, and frozen.** Lanes talk only through `karma/contracts/`. A contract change is its own PR, labelled `contract`, and needs approval from **all three** people. Every contract has tests that both the real and fake implementations must pass.
+3. **One branch per issue, cut from fresh `main`.** Name it `<github-login>/<issue#>-<slug>`, e.g. `rajatgupta8845/12-llm-marker`. Keep branches short-lived (at most 1–2 days).
+4. **Rebase on `origin/main` at least daily and before opening a PR.**
+   - Commands: `git fetch origin && git rebase origin/main`.
+   - The branch author resolves conflicts. Never resolve a conflict by deleting someone else's change; ask instead.
+5. **Small PRs.** About 400 changed lines at most (generated files excluded). Each PR does one task and links its issue (`Closes #12`).
+6. **Green locally before pushing.** `scripts/check.ps1` (Windows) or `scripts/check.sh` runs exactly what CI runs.
+   - If you touched model code, also run `KARMA_RUN_MODELS=1` model tests and paste the result into the PR.
+7. **Nothing merges red.** `main` is protected:
+   - PR required, plus 1 approval (CODEOWNERS);
+   - CI `backend`, `frontend` and `context` must be green;
+   - squash merge only, linear history;
+   - no force-push.
+8. **Single-writer files** (integrator only, changed via a `deps` or `request` issue):
+   - `pyproject.toml`, `uv.lock`, all `requirements*.txt`, `frontend/package.json`, `frontend/package-lock.json`, `.node-version`;
+   - `.github/**`, `CODEOWNERS`;
+   - root `AGENTS.md`;
+   - `karma/paths.py`, `karma/fixtures/**`;
+   - `docs/team/**`, except `requests/`;
+   - `docs/memory/STATUS.md`;
+   - `karma/contracts/**`;
+   - `tests/conftest.py`, `tests/test_maths_stage.py`, `tests/test_texteller_reader.py`, `tests/test_paths.py` (shared fixtures/integration/config tests).
+9. **Exclusive-writer areas:**
+   - Alembic migrations (`karma_web/migrations/versions/`), route/OpenAPI changes and `tests/golden/` belong to **Lane B**.
+   - `eval/` and the model manifests belong to **Lane A**.
+10. **Never commit data or secrets.** No PDFs, scans, student handwriting, ground-truth marks, `.db` files, model weights, `.env`, or tokens. CI blocks them, but don't rely on it. The repo is public.
+
+## 2. Daily loop for a developer (and their agent)
+
+```
+1. git fetch origin && git rebase origin/main         (or start a new branch from origin/main)
+2. pick your next issue on the "KARMA Phase 2" board → move to In progress
+3. agent: read root AGENTS.md → your lane prompt → AGENTS.md of each folder you'll touch → contract
+4. plan (≤10 bullets) → you approve → build in small commits
+5. scripts/check(.ps1|.sh) green; update AGENTS.md of folders whose files/API/rules changed
+6. append docs/memory/devlog/<login>/<date>.md  (done / next / gotchas)
+7. push, open PR with the template, move issue to In review
+8. address review; integrator squash-merges; delete branch
+```
+
+## 3. Parallel agent work on one machine
+
+- Use **git worktrees** so two agent tasks never share a working folder.
+  - Command: `git worktree add ../karma-wt/<issue#> -b <login>/<issue#>-<slug> origin/main`. Claude Code users can run `claude --worktree <name>`.
+- Inside one task, an agent may run subagents in parallel only on **disjoint file sets**. Never two writers on one file.
+- Subagent model routing:
+  - **Claude:** Opus for planning, design, review and security. Sonnet for building, docs and git. No Haiku.
+  - **Codex:** high reasoning effort for planning and review; default for building.
+
+## 4. Pull request checklist (also in the PR template)
+
+- [ ] Linked issue; one task only; ≤ ~400 lines.
+- [ ] Only my lane's paths changed (`git diff --stat origin/main...HEAD`), or there is a linked approved request.
+- [ ] `scripts/check` green locally; CI green.
+- [ ] Model tests run locally if model code changed (result pasted), or marked N/A.
+- [ ] Tests added or updated for new behaviour; the contract tests pass.
+- [ ] AGENTS.md updated for every folder whose files, API or rules changed.
+- [ ] No data, secrets, weights, PDFs or images (outside synthetic fixtures).
+- [ ] Devlog entry written. Decision file added if a decision was made.
+
+## 5. Integrator merge checklist
+
+1. **Ownership audit:** `git diff --stat main...<branch>`. Reject files outside the lane unless there is an approved request.
+2. CI green. Read the diff. For any change to permissions, uploads, model inputs or contracts, run the `security-reviewer` / `architect` agent on it.
+3. Squash-merge. If a later PR now conflicts, its author rebases.
+4. After merging something that the other lane depends on, post on the issue and update `docs/memory/STATUS.md`.
+5. If `main` ever goes red: revert first (`git revert <sha>` via PR), investigate after.
+
+## 6. Conflict-free documentation
+
+- One file per decision (`docs/memory/decisions/K###-slug.md`).
+- One devlog folder per person.
+- One request file per request.
+- Shared indexes are generated, never hand-edited.
+- STATUS has a single writer (the integrator).
+
+## 7. When something is unclear
+
+Do not guess product rules or another lane's interface. Ask in the issue, or file a request. Until it's answered, build against the contract and the fake service.

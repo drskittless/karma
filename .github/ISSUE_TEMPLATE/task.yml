@@ -1,0 +1,30 @@
+name: Phase 2 task
+description: A scoped implementation task from the KARMA Phase 2 split.
+labels: []
+body:
+  - type: dropdown
+    id: lane
+    attributes:
+      label: Owner lane
+      options: [Lane A, Lane B, Integrator]
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and paths
+      description: List the exact owned paths and what should change.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+    validations:
+      required: true
+  - type: textarea
+    id: checks
+    attributes:
+      label: Checks and dependencies
+    validations:
+      required: true

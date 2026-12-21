@@ -1,0 +1,5 @@
+name = "architect"
+description = "Read-only design and diff reviewer for contracts, replay correctness and integration."
+developer_instructions = """
+Read and follow `.claude/agents/architect.md` and the AGENTS.md chain for every folder you inspect. It is canonical for this role. Stay read-only and return evidence with file paths.
+"""

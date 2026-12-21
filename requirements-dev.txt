@@ -1,0 +1,4 @@
+# Development and tests: runtime + ML stack + pytest
+-r requirements.txt
+-r requirements-ml.txt
+pytest==9.2.0

@@ -1,0 +1,362 @@
+"""API and integration tests for karma_web (synthetic data only). Each test gets a fresh database and store."""
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+
+from karma.access import Role
+from karma_web import auth, demo
+from karma_web.api import create_app
+from karma_web.config import Settings
+from karma_web.db import make_engine, make_sessionmaker
+
+PW = "test-password-123"
+USERS = {"admin": Role.ADMIN, "scanner": Role.SCANNER, "teacher": Role.TEACHER, "teacher2": Role.TEACHER}
+ASSIGNED = ("teacher", "scanner")            # test exams are assigned to these; teacher2 stays unassigned
+
+
+class Client(TestClient):
+    """Test convenience: every exam the admin creates is assigned to `teacher` and `scanner` (assignment scoping is
+    tested separately with `teacher2`, who is never assigned)."""
+    def post(self, url, *a, **kw):
+        r = super().post(url, *a, **kw)
+        if url == "/api/exams" and r.status_code == 200:
+            ids = [u["id"] for u in super().get("/api/users", headers=kw["headers"]).json()
+                   if u["username"] in ASSIGNED]
+            assert super().put(f"/api/exams/{r.json()['id']}/assignments", json={"user_ids": ids},
+                               headers=kw["headers"]).status_code == 200
+        return r
+
+
+def op() -> str:
+    return uuid.uuid4().hex
+
+
+@pytest.fixture
+def settings(tmp_path):
+    return Settings(app_dir=tmp_path, database_url="", render_dpi=72, session_hours=1, max_upload_mb=20,
+                    hwr_model="", job_mode="inline", allowed_origins=("http://localhost:5173",))
+
+
+@pytest.fixture
+def client(settings):
+    app = create_app(settings)
+    S = make_sessionmaker(make_engine(settings.db_url))
+    with S() as s:
+        for name, role in USERS.items():
+            auth.create_user(s, name, PW, role)
+        s.commit()
+    return Client(app)
+
+
+def h(client, user):
+    r = client.post("/api/auth/login", json={"username": user, "password": PW})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+@pytest.fixture
+def H(client):
+    return {u: h(client, u) for u in USERS}
+
+
+def setup_exam(client, H, signed=True):
+    e = client.post("/api/exams", json={"set_id": "X-MATHS-STD-041-SQP-2025-26", "title": "Synthetic maths",
+                                        "expected_pages": 4}, headers=H["admin"]).json()
+    client.post(f"/api/exams/{e['id']}/question-paper", files={"file": ("qp.pdf", demo.question_paper_pdf())},
+                headers=H["admin"])
+    r = client.post(f"/api/exams/{e['id']}/scheme-pdf", files={"file": ("ms.pdf", demo.scheme_pdf())},
+                    headers=H["admin"])
+    assert r.json()["text_chars"] > 50
+    sc = client.post(f"/api/exams/{e['id']}/schemes", json={"version": "v1", "doc": demo.scheme_doc()},
+                     headers=H["admin"]).json()
+    if signed:
+        r = client.post(f"/api/schemes/{sc['id']}/activate", headers=H["admin"])
+        assert r.status_code == 200, r.text
+    return e, sc
+
+
+def upload_booklet(client, H, exam_id, bid="BK0001"):
+    r = client.post(f"/api/exams/{exam_id}/booklets", data={"booklet_id": bid},
+                    files={"file": ("b.pdf", demo.booklet_pdf(bid))}, headers=H["scanner"])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def ready_booklet(client, H):
+    e, sc = setup_exam(client, H)
+    b = upload_booklet(client, H, e["id"])
+    client.post(f"/api/booklets/{b['id']}/pages/3/blank", headers=H["scanner"])
+    assert client.post(f"/api/booklets/{b['id']}/release", headers=H["scanner"]).status_code == 200
+    assert client.post(f"/api/booklets/{b['id']}/start-marking", headers=H["teacher"]).status_code == 200
+    return e, b
+
+
+def ws(client, H, bid):
+    return client.get(f"/api/booklets/{bid}/workspace", headers=H["teacher"]).json()
+
+
+def region(client, H, bid, q, o, page=1, user="teacher"):
+    w = ws(client, H, bid)
+    return client.post(f"/api/booklets/{bid}/regions", json={
+        "op_id": op(), "expected_revision": w["revisions"][q], "page_no": page, "revision": 1,
+        "x": 0.05, "y": 0.05, "w": 0.9, "h": 0.4, "question_id": q, "option_id": o}, headers=H[user])
+
+
+def step(client, H, bid, q, o, s, decision, reason="", user="teacher", op_id=None, rev=None):
+    w = ws(client, H, bid)
+    return client.post(f"/api/booklets/{bid}/steps", json={
+        "op_id": op_id or op(), "expected_revision": w["revisions"][q] if rev is None else rev, "question_id": q,
+        "option_id": o, "step_id": s, "decision": decision, "reason": reason}, headers=H[user])
+
+
+def mark_all(client, H, bid, q22=("award", "no_award")):
+    region(client, H, bid, "Q21", "A", page=1)
+    for s in ("A1", "A2", "A3"):
+        assert step(client, H, bid, "Q21", "A", s, "award").status_code == 200
+    region(client, H, bid, "Q22", "A", page=2)
+    for s, d in zip(("S1", "S2"), q22):
+        assert step(client, H, bid, "Q22", "A", s, d).status_code == 200
+
+
+def signoff(client, H, bid, user="teacher"):
+    res = client.get(f"/api/booklets/{bid}/result", headers=H[user]).json()
+    return client.post(f"/api/booklets/{bid}/signoff", json={"scheme_fingerprint": res["scheme_fingerprint"],
+                                                             "questions": res["questions"]}, headers=H[user])
+
+
+# ---------------------------------------------------------------------------------------------------------
+def test_login_required_and_bad_password(client):
+    assert client.get("/api/exams").status_code == 401
+    assert client.post("/api/auth/login", json={"username": "admin", "password": "wrong-one-123"}).status_code == 401
+
+
+def test_full_flow_upload_to_marksheet(client, H):
+    e, sc = setup_exam(client, H)
+    b = upload_booklet(client, H, e["id"])
+    assert [p["blank_suspected"] for p in b["pages"]] == [False, False, True, False]
+    r = client.post(f"/api/booklets/{b['id']}/release", headers=H["scanner"])
+    assert r.status_code == 409 and r.json()["detail"]["discrepancies"][0]["page_no"] == 3
+    client.post(f"/api/booklets/{b['id']}/pages/3/blank", headers=H["scanner"])
+    assert client.post(f"/api/booklets/{b['id']}/release", headers=H["scanner"]).json()["released"]
+    client.post(f"/api/booklets/{b['id']}/start-marking", headers=H["teacher"])
+    mark_all(client, H, b["id"])
+    res = client.get(f"/api/booklets/{b['id']}/result", headers=H["teacher"]).json()
+    assert (res["total"], res["max_total"], res["unresolved"]) == ("3", "4", [])
+    r = signoff(client, H, b["id"])
+    assert r.status_code == 200 and r.json()["total"] == "3" and len(r.json()["receipt_token"]) == 64
+    rep = client.get(f"/api/booklets/{b['id']}/report", headers=H["teacher"]).json()
+    assert rep["percentage"] == 75.0 and rep["sections"] == [
+        {"section": "B", "marks": "3", "max_marks": "4", "percentage": 75.0}]
+    q22 = next(q for q in rep["questions"] if q["question_id"] == "Q22")
+    assert [s["decision"] for s in q22["steps"]] == ["award", "no_award"]
+    a = client.get("/api/audit", headers=H["admin"]).json()
+    assert a["verified"] and any(x["action"] == "exported" for x in a["entries"])
+
+
+def test_scheme_prefill_from_pdf_text_needs_marks_before_activation(client, H):
+    e, _ = setup_exam(client, H, signed=False)
+    d = client.post(f"/api/exams/{e['id']}/schemes", json={"version": "draft-pdf", "prefill_from_pdf": True},
+                    headers=H["admin"]).json()
+    assert [q["id"] for q in d["doc"]["questions"]] == ["Q21", "Q22"]
+    assert d["incomplete"]                                            # marks are never guessed
+    r = client.post(f"/api/schemes/{d['id']}/activate", headers=H["admin"])
+    assert r.status_code == 422 and r.json()["detail"]["problems"]
+
+
+def test_scheme_lifecycle_rules(client, H):
+    e, sc = setup_exam(client, H, signed=False)
+    b = upload_booklet(client, H, e["id"])
+    client.post(f"/api/booklets/{b['id']}/pages/3/blank", headers=H["scanner"])
+    client.post(f"/api/booklets/{b['id']}/release", headers=H["scanner"])
+    r = client.post(f"/api/booklets/{b['id']}/start-marking", headers=H["teacher"])
+    assert r.status_code == 409 and "signed" in r.json()["detail"]   # no marking on an unactivated scheme
+    for who in ("teacher", "scanner"):                                # only the admin activates
+        assert client.post(f"/api/schemes/{sc['id']}/activate", headers=H[who]).status_code == 403
+        assert client.put(f"/api/schemes/{sc['id']}", json={"doc": demo.scheme_doc()},
+                          headers=H[who]).status_code == 403
+    assert client.post(f"/api/schemes/{sc['id']}/review", headers=H["admin"]).status_code in (404, 405)
+    assert client.post(f"/api/schemes/{sc['id']}/activate", headers=H["admin"]).json()["status"] == "signed"
+    r = client.put(f"/api/schemes/{sc['id']}", json={"doc": demo.scheme_doc()}, headers=H["admin"])
+    assert r.status_code == 409                                       # immutable once active
+    assert client.post(f"/api/schemes/{sc['id']}/activate", headers=H["admin"]).status_code == 409
+    assert client.post(f"/api/booklets/{b['id']}/start-marking", headers=H["teacher"]).status_code == 200
+
+
+def test_activation_checks_exam_maximum_marks(client, H):
+    e = client.post("/api/exams", json={"set_id": "S-MAX", "title": "t", "expected_pages": 4, "max_marks": "80"},
+                    headers=H["admin"]).json()
+    sc = client.post(f"/api/exams/{e['id']}/schemes", json={"version": "v1", "doc": demo.scheme_doc()},
+                     headers=H["admin"]).json()
+    r = client.post(f"/api/schemes/{sc['id']}/activate", headers=H["admin"])
+    assert r.status_code == 422 and "does not match" in r.json()["detail"]["problems"][0]
+    client.put(f"/api/exams/{e['id']}", json={"max_marks": "4"}, headers=H["admin"])
+    assert client.post(f"/api/schemes/{sc['id']}/activate", headers=H["admin"]).status_code == 200
+
+
+def test_zero_mark_distinct_from_blank_and_missing(client, H):
+    e, b = ready_booklet(client, H)
+    region(client, H, b["id"], "Q21", "A")
+    for s in ("A1", "A2", "A3"):
+        step(client, H, b["id"], "Q21", "A", s, "no_award")
+    w = ws(client, H, b["id"])
+    q22 = w["revisions"]["Q22"]
+    res = w["result"]["questions"]
+    assert (res["Q21"]["state"], res["Q21"]["marks"]) == ("marked", "0")
+    assert res["Q22"]["state"] == "pending"
+    assert signoff(client, H, b["id"]).status_code == 409             # missing decision blocks export
+    client.post(f"/api/booklets/{b['id']}/questions/Q22/blank", json={"op_id": op(), "expected_revision": q22},
+                headers=H["teacher"])
+    res = client.get(f"/api/booklets/{b['id']}/result", headers=H["teacher"]).json()["questions"]
+    assert res["Q22"]["state"] == "confirmed_blank" and res["Q21"]["state"] == "marked"
+    assert signoff(client, H, b["id"]).status_code == 200
+
+
+def test_or_both_attempted_is_referred_until_lead_rules(client, H):
+    e, b = ready_booklet(client, H)
+    mark_all(client, H, b["id"])
+    region(client, H, b["id"], "Q21", "B", page=2)
+    res = client.get(f"/api/booklets/{b['id']}/result", headers=H["teacher"]).json()
+    assert res["questions"]["Q21"]["state"] == "referred" and res["questions"]["Q21"]["ticks"] == 0
+    r = signoff(client, H, b["id"])
+    assert r.status_code == 409 and any("unresolved" in x for x in r.json()["detail"]["reasons"])
+    rev = ws(client, H, b["id"])["revisions"]["Q21"]
+    body = {"op_id": op(), "expected_revision": rev, "option_id": "A", "note": "authority instruction: mark A"}
+    assert client.post(f"/api/booklets/{b['id']}/questions/Q21/adjudicate-option", json=body,
+                       headers=H["admin"]).status_code == 403        # admins never mark
+    r = client.post(f"/api/booklets/{b['id']}/questions/Q21/adjudicate-option", json=body, headers=H["teacher"])
+    assert r.json()["result"]["questions"]["Q21"]["excluded_options"] == ["B"]
+    assert signoff(client, H, b["id"]).status_code == 200
+
+
+def test_stale_revision_conflict_and_idempotent_replay(client, H):
+    e, b = ready_booklet(client, H)
+    region(client, H, b["id"], "Q21", "A")
+    rev = ws(client, H, b["id"])["revisions"]["Q21"]
+    oid = op()
+    assert step(client, H, b["id"], "Q21", "A", "A1", "award", op_id=oid, rev=rev).status_code == 200
+    again = step(client, H, b["id"], "Q21", "A", "A1", "award", op_id=oid, rev=rev)   # network retry
+    assert again.status_code == 200 and ws(client, H, b["id"])["revisions"]["Q21"] == rev + 1
+    stale = step(client, H, b["id"], "Q21", "A", "A2", "award", rev=rev)              # edited elsewhere
+    assert stale.status_code == 409
+
+
+def test_role_permissions(client, H):
+    e, b = ready_booklet(client, H)
+    assert region(client, H, b["id"], "Q21", "A", user="scanner").status_code == 403
+    assert region(client, H, b["id"], "Q21", "A", user="admin").status_code == 403      # admin never marks
+    for who in ("teacher", "scanner"):
+        assert client.post("/api/exams", json={"set_id": "S2", "title": "t", "expected_pages": 2},
+                           headers=H[who]).status_code == 403
+        assert client.get("/api/users", headers=H[who]).status_code == 403
+        assert client.post(f"/api/exams/{e['id']}/close", json={"reason": "done here"}, headers=H[who]).status_code == 403
+    # scanner: no answer key, scheme, workspace, marks, results or audit
+    sc_id = client.get(f"/api/exams/{e['id']}", headers=H["admin"]).json()["schemes"][0]["id"]
+    for url in (f"/api/schemes/{sc_id}", f"/api/exams/{e['id']}/scheme-text", f"/api/booklets/{b['id']}/workspace",
+                f"/api/booklets/{b['id']}/result", f"/api/booklets/{b['id']}/report",
+                f"/api/booklets/{b['id']}/proposals", "/api/audit", f"/api/exams/{e['id']}/results",
+                f"/api/exams/{e['id']}/stats"):
+        assert client.get(url, headers=H["scanner"]).status_code == 403, url
+    ex = client.get(f"/api/exams/{e['id']}", headers=H["scanner"]).json()
+    assert ex["schemes"] == [] and ex["documents"] == {} and ex["scheme_pdf_sha"] is None
+    assert "total" not in client.get("/api/booklets", headers=H["scanner"]).json()[0]
+    assert client.get("/api/health", headers=H["admin"]).json().get("gate4") is None
+    for url in ("/api/gate4", "/api/schemes/1/review"):                       # Gate 4 and review are gone
+        assert client.get(url, headers=H["admin"]).status_code in (404, 405)
+
+
+def test_hold_needs_reason_and_steps_need_a_region(client, H):
+    e, b = ready_booklet(client, H)
+    assert step(client, H, b["id"], "Q21", "A", "A1", "award").status_code == 422   # no region drawn yet
+    region(client, H, b["id"], "Q21", "A")
+    assert step(client, H, b["id"], "Q21", "A", "A1", "hold").status_code == 422
+    assert step(client, H, b["id"], "Q21", "A", "A1", "hold", reason="digit obscured").status_code == 200
+    assert step(client, H, b["id"], "Q21", "A", "ZZ", "award").status_code == 422   # unknown step
+
+
+def test_rescan_invalidates_marks_and_makes_report_stale(client, H):
+    e, b = ready_booklet(client, H)
+    mark_all(client, H, b["id"])
+    assert signoff(client, H, b["id"]).status_code == 200
+    r = client.post(f"/api/booklets/{b['id']}/pages/1/rescan", data={"reason": "page 1 skewed"},
+                    files={"file": ("p1.pdf", demo.booklet_pdf("BK0001", pages=1, seed=7))}, headers=H["scanner"])
+    assert r.status_code == 200 and not r.json()["released"]
+    assert client.get(f"/api/booklets/{b['id']}/report", headers=H["teacher"]).status_code == 409
+    w = ws(client, H, b["id"])
+    assert {m["step_id"] for m in w["invalidated"]} == {"A1", "A2", "A3"}
+    assert w["result"]["questions"]["Q21"]["state"] == "pending"
+    assert any(rg["stale"] for rg in w["regions"])
+
+
+def test_ai_suggestions_hidden_unless_exam_setting_enabled(client, H):
+    e, b = ready_booklet(client, H)
+    region(client, H, b["id"], "Q21", "A")
+    rid = ws(client, H, b["id"])["regions"][0]["id"]
+    client.post(f"/api/regions/{rid}/transcription", json={"text": "t60 = 8 + 59*2 = 126\nt51 = 108"},
+                headers=H["teacher"])
+    r = client.get(f"/api/booklets/{b['id']}/proposals", headers=H["teacher"])
+    assert r.status_code == 403 and "not enabled" in r.json()["detail"]
+    assert ws(client, H, b["id"])["machine_marks"].startswith("AI suggestions are not enabled")
+    assert client.post(f"/api/booklets/{b['id']}/ai-evaluate", headers=H["teacher"]).status_code == 409
+    ai = f"/api/exams/{e['id']}/ai"
+    assert client.post(ai, json={"enabled": True, "authorisation_ref": "REF-1", "confirm": False},
+                       headers=H["admin"]).status_code == 422                     # needs confirmation
+    assert client.post(ai, json={"enabled": True, "authorisation_ref": "BOARD-AUTH-1", "confirm": True},
+                       headers=H["teacher"]).status_code == 403                   # admin setting
+    client.post(ai, json={"enabled": True, "authorisation_ref": "BOARD-AUTH-2027-001", "confirm": True},
+                headers=H["admin"])
+    assert ws(client, H, b["id"])["machine_marks"].startswith("visible")
+    assert client.post(f"/api/booklets/{b['id']}/ai-evaluate", headers=H["admin"]).status_code == 403
+    assert client.post(f"/api/booklets/{b['id']}/ai-evaluate", headers=H["teacher"]).status_code == 200
+    props = {p["item_id"]: p for p in client.get(f"/api/booklets/{b['id']}/proposals", headers=H["teacher"]).json()}
+    assert props["A1"]["proposal"] == "evidenced" and props["A2"]["proposal"] == "evidenced"
+    # proposals never change official marks
+    assert client.get(f"/api/booklets/{b['id']}/result", headers=H["teacher"]).json()["questions"]["Q21"][
+        "state"] == "pending"
+    client.post(ai, json={"enabled": False}, headers=H["admin"])                   # switched off again
+    assert client.get(f"/api/booklets/{b['id']}/proposals", headers=H["teacher"]).status_code == 403
+    actions = [x["action"] for x in client.get("/api/audit?limit=2000", headers=H["admin"]).json()["entries"]]
+    assert "ai_suggestions_enabled" in actions and "ai_suggestions_disabled" in actions
+
+
+def test_machine_reading_off_keeps_manual_transcription(client, H):
+    e, b = ready_booklet(client, H)
+    region(client, H, b["id"], "Q21", "A")
+    rid = ws(client, H, b["id"])["regions"][0]["id"]
+    assert client.post(f"/api/regions/{rid}/machine-reading", headers=H["teacher"]).status_code == 503
+    client.post(f"/api/regions/{rid}/transcription", json={"text": "t60 = 126"}, headers=H["teacher"])
+    assert ws(client, H, b["id"])["regions"][0]["transcription"] == "t60 = 126"
+
+
+def test_upload_validation_and_duplicate_booklet_quarantined(client, H):
+    e, _ = setup_exam(client, H)
+    r = client.post(f"/api/exams/{e['id']}/booklets", data={"booklet_id": "BK0002"},
+                    files={"file": ("x.pdf", b"not a pdf at all")}, headers=H["scanner"])
+    assert r.status_code == 415
+    upload_booklet(client, H, e["id"], "BK0002")
+    r = client.post(f"/api/exams/{e['id']}/booklets", data={"booklet_id": "BK0002"},
+                    files={"file": ("b.pdf", demo.booklet_pdf("BK0002"))}, headers=H["scanner"])
+    assert r.status_code == 409
+    a = client.get("/api/audit", headers=H["admin"]).json()
+    assert any(x["action"] == "booklet_quarantined" for x in a["entries"])
+
+
+def test_state_and_audit_survive_restart(client, H, settings):
+    e, b = ready_booklet(client, H)
+    mark_all(client, H, b["id"])
+    before = ws(client, H, b["id"])
+    c2 = TestClient(create_app(settings))                            # new process, same database and store
+    h2 = h(c2, "teacher")
+    after = c2.get(f"/api/booklets/{b['id']}/workspace", headers=h2).json()
+    assert after["result"] == before["result"] and after["revisions"] == before["revisions"]
+    assert c2.get("/api/audit?booklet_id=BK0001", headers=h2).json()["verified"]
+
+
+def test_stored_page_images_are_served_and_checked(client, H, settings):
+    e, b = ready_booklet(client, H)
+    sha = b["pages"][0]["sha256"]
+    r = client.get(f"/api/files/{sha}", headers=H["teacher"])
+    assert r.status_code == 200 and r.content[:4] == b"\x89PNG"
+    assert client.get(f"/api/files/{sha}").status_code == 401

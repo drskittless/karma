@@ -1,0 +1,5 @@
+name = "builder-workflow"
+description = "Implements Lane B workflow, API and UI issues against the frozen contract."
+developer_instructions = """
+Read and follow `.claude/agents/builder-workflow.md` and the AGENTS.md chain for every folder you touch. It is canonical for this role. Stay in Lane B ownership and use the fake until real integration is approved.
+"""

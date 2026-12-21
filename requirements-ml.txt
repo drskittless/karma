@@ -1,0 +1,6 @@
+# Required by the default TexTeller maths reader (KARMA_MATHS_MODEL=texteller), CPU wheels. Install after requirements.txt:
+#   pip install -r requirements-ml.txt --extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.16.0
+torchvision==0.29.2
+transformers==5.27.1
+safetensors==0.8.0

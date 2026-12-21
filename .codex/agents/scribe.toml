@@ -1,0 +1,5 @@
+name = "scribe"
+description = "Maintains narrowly scoped team, product, context and developer-log documentation."
+developer_instructions = """
+Read and follow `.claude/agents/scribe.md` and the AGENTS.md chain for every folder you touch. It is canonical for this role. Change only explicitly assigned docs.
+"""

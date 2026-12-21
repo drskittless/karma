@@ -1,0 +1,5 @@
+name = "integrator"
+description = "Owns setup, contracts, shared status and merge decisions across KARMA lanes."
+developer_instructions = """
+Read and follow `.claude/agents/integrator.md` and the AGENTS.md chain for every folder you touch. It is canonical for this role. Respect single-writer ownership and the user's separate approval gates for edits and outward GitHub actions.
+"""

@@ -1,0 +1,7 @@
+case_id	answer	point_id	point_statement	ticks	expected
+r1	Warming the water makes it evaporate more rapidly.	P1	A rise in temperature makes water evaporate faster.	1	supported
+r2	Warming slows evaporation.	P1	A rise in temperature makes water evaporate faster.	1	contradicted
+r3	When we heat water its molecules gain energy and escape into the air sooner.	P1	A rise in temperature makes water evaporate faster.	1	supported
+r4	Temperature evaporation water faster rise heat.	P1	A rise in temperature makes water evaporate faster.	1	insufficient
+r5	Evaporation happens at the surface of a liquid.	P1	A rise in temperature makes water evaporate faster.	1	insufficient
+r6	Heating water makes it evaporate faster. Actually heating makes evaporation slower.	P1	A rise in temperature makes water evaporate faster.	1	contradicted

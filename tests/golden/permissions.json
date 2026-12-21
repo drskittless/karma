@@ -1,0 +1,777 @@
+{
+ "GET /api/admin/readers": {
+  "guards": [],
+  "handler": "admin_readers",
+  "need": [],
+  "role_checks": [
+   "u.role != Role.ADMIN.value"
+  ]
+ },
+ "GET /api/audit": {
+  "guards": [
+   "assigned",
+   "need"
+  ],
+  "handler": "audit_view",
+  "need": [
+   "review_answers"
+  ],
+  "role_checks": [
+   "u.role != Role.ADMIN.value"
+  ]
+ },
+ "GET /api/booklets": {
+  "guards": [
+   "assigned"
+  ],
+  "handler": "booklets",
+  "need": [],
+  "role_checks": [
+   "u.role == Role.SCANNER.value"
+  ]
+ },
+ "GET /api/booklets/{bid}": {
+  "guards": [
+   "booklet_or_404"
+  ],
+  "handler": "booklet_detail",
+  "need": [],
+  "role_checks": []
+ },
+ "GET /api/booklets/{bid}/machine-review": {
+  "guards": [
+   "booklet_or_404",
+   "need"
+  ],
+  "handler": "machine_review",
+  "need": [
+   "review_answers"
+  ],
+  "role_checks": []
+ },
+ "GET /api/booklets/{bid}/proposals": {
+  "guards": [
+   "booklet_or_404",
+   "need"
+  ],
+  "handler": "proposals",
+  "need": [
+   "review_answers"
+  ],
+  "role_checks": []
+ },
+ "GET /api/booklets/{bid}/report": {
+  "guards": [
+   "marking_state",
+   "need"
+  ],
+  "handler": "report",
+  "need": [
+   "review_answers"
+  ],
+  "role_checks": []
+ },
+ "GET /api/booklets/{bid}/report/download": {
+  "guards": [],
+  "handler": "report_download",
+  "need": [],
+  "role_checks": []
+ },
+ "GET /api/booklets/{bid}/result": {
+  "guards": [
+   "marking_state",
+   "need"
+  ],
+  "handler": "result",
+  "need": [
+   "review_answers"
+  ],
+  "role_checks": []
+ },
+ "GET /api/booklets/{bid}/suggestions": {
+  "guards": [
+   "marking_state",
+   "need"
+  ],
+  "handler": "suggestions",
+  "need": [
+   "review_answers"
+  ],
+  "role_checks": []
+ },
+ "GET /api/booklets/{bid}/workspace": {
+  "guards": [
+   "marking_state",
+   "need"
+  ],
+  "handler": "workspace",
+  "need": [
+   "review_answers"
+  ],
+  "role_checks": []
+ },
+ "GET /api/documents/{doc_id}": {
+  "guards": [
+   "doc_or_404"
+  ],
+  "handler": "document_detail",
+  "need": [],
+  "role_checks": []
+ },
+ "GET /api/exams": {
+  "guards": [
+   "assigned"
+  ],
+  "handler": "exams",
+  "need": [],
+  "role_checks": []
+ },
+ "GET /api/exams/{eid}": {
+  "guards": [
+   "exam_for"
+  ],
+  "handler": "exam_detail",
+  "need": [],
+  "role_checks": [
+   "Role(u.role) is Role.ADMIN"
+  ]
+ },
+ "GET /api/exams/{eid}/assignments": {
+  "guards": [
+   "need"
+  ],
+  "handler": "get_assignments",
+  "need": [
+   "manage_users"
+  ],
+  "role_checks": []
+ },
+ "GET /api/exams/{eid}/documents": {
+  "guards": [
+   "exam_for"
+  ],
+  "handler": "exam_documents",
+  "need": [],
+  "role_checks": [
+   "Role(u.role) in (Role.ADMIN, Role.TEACHER)"
+  ]
+ },
+ "GET /api/exams/{eid}/results": {
+  "guards": [
+   "exam_for",
+   "need"
+  ],
+  "handler": "exam_results",
+  "need": [
+   "view_stats",
+   "export_results"
+  ],
+  "role_checks": []
+ },
+ "GET /api/exams/{eid}/scheme-text": {
+  "guards": [
+   "exam_for",
+   "need"
+  ],
+  "handler": "scheme_text",
+  "need": [
+   "view_answer_key"
+  ],
+  "role_checks": []
+ },
+ "GET /api/exams/{eid}/stats": {
+  "guards": [
+   "exam_for",
+   "need"
+  ],
+  "handler": "exam_stats",
+  "need": [
+   "view_stats"
+  ],
+  "role_checks": []
+ },
+ "GET /api/files/{sha}": {
+  "guards": [
+   "assigned",
+   "need"
+  ],
+  "handler": "get_file",
+  "need": [
+   "view_answer_key"
+  ],
+  "role_checks": [
+   "u.role != Role.ADMIN.value"
+  ]
+ },
+ "GET /api/health": {
+  "guards": [],
+  "handler": "health",
+  "need": [],
+  "role_checks": []
+ },
+ "GET /api/me": {
+  "guards": [],
+  "handler": "me",
+  "need": [],
+  "role_checks": []
+ },
+ "GET /api/rescan-requests": {
+  "guards": [
+   "assigned"
+  ],
+  "handler": "rescan_requests",
+  "need": [],
+  "role_checks": []
+ },
+ "GET /api/schemes/{sid}": {
+  "guards": [
+   "exam_for",
+   "need"
+  ],
+  "handler": "get_scheme",
+  "need": [
+   "view_answer_key"
+  ],
+  "role_checks": []
+ },
+ "GET /api/settings": {
+  "guards": [
+   "need"
+  ],
+  "handler": "get_settings",
+  "need": [
+   "manage_settings"
+  ],
+  "role_checks": []
+ },
+ "GET /api/users": {
+  "guards": [
+   "need"
+  ],
+  "handler": "list_users",
+  "need": [
+   "manage_users"
+  ],
+  "role_checks": []
+ },
+ "PATCH /api/booklets/{bid}": {
+  "guards": [
+   "booklet_or_404",
+   "need",
+   "open_exam"
+  ],
+  "handler": "patch_booklet",
+  "need": [
+   "capture"
+  ],
+  "role_checks": []
+ },
+ "PATCH /api/users/{uid}": {
+  "guards": [
+   "need"
+  ],
+  "handler": "patch_user",
+  "need": [
+   "manage_users"
+  ],
+  "role_checks": []
+ },
+ "POST /api/auth/login": {
+  "guards": [],
+  "handler": "login",
+  "need": [],
+  "role_checks": []
+ },
+ "POST /api/auth/logout": {
+  "guards": [],
+  "handler": "logout",
+  "need": [],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/ai-evaluate": {
+  "guards": [
+   "marking_state",
+   "need",
+   "open_exam"
+  ],
+  "handler": "ai_evaluate",
+  "need": [
+   "initiate_ai"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/approve-confident": {
+  "guards": [
+   "booklet_or_404",
+   "need",
+   "open_exam"
+  ],
+  "handler": "approve_confident",
+  "need": [
+   "mark"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/auto-score": {
+  "guards": [
+   "booklet_or_404",
+   "need",
+   "open_exam"
+  ],
+  "handler": "auto_score",
+  "need": [
+   "initiate_ai"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/pages/{page_no}/blank": {
+  "guards": [
+   "booklet_or_404",
+   "need"
+  ],
+  "handler": "confirm_blank_page",
+  "need": [
+   "confirm_blank"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/pages/{page_no}/rescan": {
+  "guards": [
+   "booklet_or_404",
+   "need"
+  ],
+  "handler": "rescan",
+  "need": [
+   "rescan"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/pages/{page_no}/rotate": {
+  "guards": [
+   "booklet_or_404",
+   "need",
+   "open_exam"
+  ],
+  "handler": "rotate_page",
+  "need": [
+   "capture"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/pages/{page_no}/withdraw": {
+  "guards": [
+   "booklet_or_404",
+   "need"
+  ],
+  "handler": "withdraw",
+  "need": [
+   "capture"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/publish": {
+  "guards": [
+   "booklet_or_404",
+   "need"
+  ],
+  "handler": "publish",
+  "need": [
+   "publish_results"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/questions/{qid}/adjudicate-option": {
+  "guards": [
+   "marking_state",
+   "need"
+  ],
+  "handler": "question_adjudicate",
+  "need": [
+   "adjudicate"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/questions/{qid}/blank": {
+  "guards": [
+   "marking_state",
+   "need"
+  ],
+  "handler": "question_blank",
+  "need": [
+   "mark"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/questions/{qid}/not-counted": {
+  "guards": [
+   "marking_state",
+   "need"
+  ],
+  "handler": "question_not_counted",
+  "need": [
+   "mark"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/questions/{qid}/refer": {
+  "guards": [
+   "marking_state",
+   "need"
+  ],
+  "handler": "question_refer",
+  "need": [
+   "refer"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/questions/{qid}/remark": {
+  "guards": [
+   "marking_state",
+   "need",
+   "open_exam"
+  ],
+  "handler": "remark",
+  "need": [
+   "mark"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/questions/{qid}/resolve": {
+  "guards": [
+   "marking_state",
+   "need"
+  ],
+  "handler": "question_resolve",
+  "need": [
+   "adjudicate"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/regions": {
+  "guards": [
+   "marking_state",
+   "need"
+  ],
+  "handler": "add_region",
+  "need": [
+   "mark"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/release": {
+  "guards": [
+   "booklet_or_404",
+   "need"
+  ],
+  "handler": "release",
+  "need": [
+   "release"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/rescan-requests": {
+  "guards": [
+   "booklet_or_404",
+   "need",
+   "open_exam"
+  ],
+  "handler": "request_rescan",
+  "need": [
+   "request_rescan"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/return": {
+  "guards": [
+   "booklet_or_404",
+   "need"
+  ],
+  "handler": "return_to_teacher",
+  "need": [
+   "publish_results"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/signoff": {
+  "guards": [
+   "marking_state",
+   "need",
+   "open_exam"
+  ],
+  "handler": "signoff",
+  "need": [
+   "sign_off"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/start-marking": {
+  "guards": [
+   "booklet_or_404",
+   "need"
+  ],
+  "handler": "start_marking",
+  "need": [
+   "mark"
+  ],
+  "role_checks": []
+ },
+ "POST /api/booklets/{bid}/steps": {
+  "guards": [
+   "marking_state",
+   "need"
+  ],
+  "handler": "decide_step",
+  "need": [
+   "mark"
+  ],
+  "role_checks": []
+ },
+ "POST /api/documents/{doc_id}/process": {
+  "guards": [
+   "doc_or_404",
+   "need"
+  ],
+  "handler": "document_process",
+  "need": [],
+  "role_checks": []
+ },
+ "POST /api/exams": {
+  "guards": [
+   "need"
+  ],
+  "handler": "create_exam",
+  "need": [
+   "configure"
+  ],
+  "role_checks": []
+ },
+ "POST /api/exams/{eid}/ai": {
+  "guards": [
+   "need"
+  ],
+  "handler": "exam_ai",
+  "need": [
+   "configure"
+  ],
+  "role_checks": []
+ },
+ "POST /api/exams/{eid}/booklets": {
+  "guards": [
+   "exam_for",
+   "need",
+   "open_exam"
+  ],
+  "handler": "upload_booklet",
+  "need": [
+   "capture"
+  ],
+  "role_checks": []
+ },
+ "POST /api/exams/{eid}/close": {
+  "guards": [
+   "need"
+  ],
+  "handler": "close_exam",
+  "need": [
+   "configure"
+  ],
+  "role_checks": []
+ },
+ "POST /api/exams/{eid}/delete": {
+  "guards": [
+   "need"
+  ],
+  "handler": "delete_exam",
+  "need": [
+   "configure"
+  ],
+  "role_checks": []
+ },
+ "POST /api/exams/{eid}/question-paper": {
+  "guards": [
+   "need",
+   "open_exam"
+  ],
+  "handler": "upload_qp",
+  "need": [
+   "upload_reference"
+  ],
+  "role_checks": []
+ },
+ "POST /api/exams/{eid}/reopen": {
+  "guards": [
+   "need"
+  ],
+  "handler": "reopen_exam",
+  "need": [
+   "configure"
+  ],
+  "role_checks": []
+ },
+ "POST /api/exams/{eid}/scheme-pdf": {
+  "guards": [
+   "need",
+   "open_exam"
+  ],
+  "handler": "upload_scheme_pdf",
+  "need": [
+   "upload_reference"
+  ],
+  "role_checks": []
+ },
+ "POST /api/exams/{eid}/schemes": {
+  "guards": [
+   "need",
+   "open_exam"
+  ],
+  "handler": "new_scheme",
+  "need": [
+   "configure"
+  ],
+  "role_checks": []
+ },
+ "POST /api/machine-scores/{mid}/decide": {
+  "guards": [
+   "booklet_or_404",
+   "need",
+   "open_exam"
+  ],
+  "handler": "machine_decide",
+  "need": [
+   "mark"
+  ],
+  "role_checks": []
+ },
+ "POST /api/regions/{rid}/machine-reading": {
+  "guards": [
+   "need",
+   "open_exam",
+   "region_for"
+  ],
+  "handler": "machine_reading",
+  "need": [
+   "mark"
+  ],
+  "role_checks": []
+ },
+ "POST /api/regions/{rid}/remove": {
+  "guards": [
+   "need",
+   "open_exam",
+   "region_for"
+  ],
+  "handler": "remove_region",
+  "need": [
+   "relink"
+  ],
+  "role_checks": []
+ },
+ "POST /api/regions/{rid}/transcription": {
+  "guards": [
+   "need",
+   "open_exam",
+   "region_for"
+  ],
+  "handler": "transcribe",
+  "need": [
+   "mark"
+  ],
+  "role_checks": []
+ },
+ "POST /api/schemes/{sid}/activate": {
+  "guards": [
+   "need",
+   "open_exam"
+  ],
+  "handler": "activate_scheme",
+  "need": [
+   "activate_scheme"
+  ],
+  "role_checks": []
+ },
+ "POST /api/suggestions/{sid}/accept": {
+  "guards": [
+   "marking_state",
+   "need"
+  ],
+  "handler": "accept_suggestion",
+  "need": [
+   "mark"
+  ],
+  "role_checks": []
+ },
+ "POST /api/suggestions/{sid}/dismiss": {
+  "guards": [
+   "booklet_or_404",
+   "need"
+  ],
+  "handler": "dismiss_suggestion",
+  "need": [
+   "mark"
+  ],
+  "role_checks": []
+ },
+ "POST /api/users": {
+  "guards": [
+   "need"
+  ],
+  "handler": "add_user",
+  "need": [
+   "manage_users"
+  ],
+  "role_checks": []
+ },
+ "PUT /api/exams/{eid}": {
+  "guards": [
+   "need",
+   "open_exam"
+  ],
+  "handler": "edit_exam",
+  "need": [
+   "configure"
+  ],
+  "role_checks": []
+ },
+ "PUT /api/exams/{eid}/assignments": {
+  "guards": [
+   "need"
+  ],
+  "handler": "set_assignments",
+  "need": [
+   "manage_users"
+  ],
+  "role_checks": []
+ },
+ "PUT /api/exams/{eid}/reader": {
+  "guards": [
+   "need",
+   "open_exam"
+  ],
+  "handler": "set_reader",
+  "need": [
+   "configure"
+  ],
+  "role_checks": []
+ },
+ "PUT /api/exams/{eid}/review-threshold": {
+  "guards": [
+   "need",
+   "open_exam"
+  ],
+  "handler": "set_threshold",
+  "need": [
+   "configure"
+  ],
+  "role_checks": []
+ },
+ "PUT /api/schemes/{sid}": {
+  "guards": [
+   "need"
+  ],
+  "handler": "edit_scheme",
+  "need": [
+   "configure"
+  ],
+  "role_checks": []
+ }
+}

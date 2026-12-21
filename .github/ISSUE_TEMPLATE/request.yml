@@ -1,0 +1,29 @@
+name: Cross-lane request
+description: Request work in a path owned by another lane or the integrator.
+labels: [request]
+body:
+  - type: input
+    id: target
+    attributes:
+      label: Target path and owner
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: Why is this change needed?
+    validations:
+      required: true
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: Requested behavior and acceptance criteria
+    validations:
+      required: true
+  - type: input
+    id: request_file
+    attributes:
+      label: Request log file
+      description: Add `docs/team/requests/REQ-###-slug.md` in your PR.
+    validations:
+      required: true

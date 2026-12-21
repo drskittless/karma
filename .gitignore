@@ -1,0 +1,32 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.venv/
+.uv-cache/
+.uv.lock.tmp
+# source documents and data never go in git
+*.pdf
+*.parquet
+*.onnx
+*.pth
+*.pt
+runs/
+*.db
+*.db-*
+*.db.bak-*
+*.sqlite*
+*.safetensors
+*.gguf
+*.bin
+*.weights
+.env.*
+demo_users.txt
+.env
+.claude/settings.local.json
+.karma_data/
+# real datasets live in KARMA_DATA (outside the repo); data/ holds only small developer-written seed files
+
+# frontend
+frontend/node_modules/
+frontend/dist/

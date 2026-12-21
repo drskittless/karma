@@ -1,0 +1,25 @@
+# docs/memory/devlog/parthmehrotra-py: Lane B session log
+
+Owner lane: Lane B
+Agent: scribe
+
+## Owns
+- `README.md`, dated `YYYY-MM-DD.md` session notes.
+
+## Public API
+- None; team memory for Lane B.
+
+## Depends on
+- `docs/memory/STATUS.md` and assigned issues.
+
+## Invariants
+- Parth writes only in this login's folder. Each entry records done, next and gotchas.
+
+## Do / Don't
+- Append factual notes; do not record student data or secrets.
+
+## Test
+- Context check.
+
+## Last verified
+- 2026-12-21; initial setup.

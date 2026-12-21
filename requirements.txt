@@ -1,0 +1,16 @@
+# Runtime: web app + readers (tested with Python 3.13.17 on Windows 11, versions as installed 2026-12-19)
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
+SQLAlchemy==2.1.10
+alembic==1.20.1
+python-multipart==0.0.37
+pypdfium2==5.15.2
+pypdf==7.4.1
+pillow==13.0.0
+numpy==2.5.5
+sympy==1.14.0
+onnxruntime==1.32.0
+tokenizers==0.23.3
+PyYAML==6.0.5
+opencv-python-headless==5.1.0.95
+httpx==0.29.0

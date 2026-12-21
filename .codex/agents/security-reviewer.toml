@@ -1,0 +1,5 @@
+name = "security-reviewer"
+description = "Read-only reviewer for access control, uploads, student text, data handling and public-repo safety."
+developer_instructions = """
+Read and follow `.claude/agents/security-reviewer.md` and the AGENTS.md chain for every folder you inspect. It is canonical for this role. Do not edit files, publish or expose credentials.
+"""

@@ -1,0 +1,215 @@
+"""Machine draft scoring for teacher snippet review (user decision 2026-12-19: the teacher approves every sheet).
+
+For each step of the active scheme the machine proposes award / no award / none with a confidence:
+  1. answer location: the question number read on the page (same rule as region suggestions); the answer runs to the
+     next question number on that page or the page bottom;
+  2. reading: for maths-routed exams the maths reader's lines (DocumentPage.maths_lines: LaTeX turned into linear
+     text by karma.scoring.latex; unsupported notation gives empty text and goes to the teacher), otherwise, or when
+     the maths reader did not read the area, the raw PP-OCRv5 lines inside that area (their own confidence). MCQ
+     option letters are always read from the PP-OCR lines;
+  3. check: karma.scoring.maths.verify_step against the step's "Auto-check value" from the scheme.
+
+Safeguards (CLAUDE.md): only "award" can ever be confident. A machine "no award" always goes to the teacher, because an
+OCR misreading must never take marks away silently. OR questions, steps without an auto-check value, answers not
+found, questions found twice and steps whose prerequisites are not confident all go to the teacher. Nothing here
+writes a mark: rows only become marks when a teacher decides (ordinary ws_step operations with the teacher's name).
+The confidence is the OCR model's own line confidence; it has not yet been calibrated against teacher marks. A maths
+reader award is confident only when its mean token probability reaches max(exam threshold, KARMA_MATHS_MIN_CONF) and
+its lowest token probability reaches KARMA_MATHS_MIN_TOKEN (provisional values until T037 calibrates them).
+"""
+from __future__ import annotations
+
+import re
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from karma.marking.scheme import Scheme
+from karma.scoring import maths
+from karma_web import processing
+from karma_web.config import Settings
+from karma_web.db import Booklet, Exam, MachineScore, SchemeRow
+
+MODEL_VERSION = "autoscore-1 (pp-ocrv5 lines + m12 maths check)"
+
+
+def maths_version(model: str) -> str:
+    """MachineScore.model_version for a step scored from maths reader lines (String(64))."""
+    return f"autoscore-2 ({model} + m12)"[:64]
+
+
+def active_scheme(s: Session, exam_id: int) -> SchemeRow | None:
+    return s.scalars(select(SchemeRow).where(SchemeRow.exam_id == exam_id, SchemeRow.status == "signed")
+                     .order_by(SchemeRow.id.desc())).first()
+
+
+def _locate(s: Session, booklet: Booklet, pages, qids: set[str]) -> dict[str, list[dict]]:
+    """Question id -> answer areas (start areas first). Continuation pages add their lines to the answer they continue;
+    the snippet shows where the answer starts."""
+    found: dict[str, list[dict]] = {}
+    for a in processing.answer_areas(pages, processing.page_views(s, booklet.id), qids):
+        starts = found.setdefault(a["question_id"], [])
+        if a["continued"] and starts:
+            starts[-1]["lines"] = starts[-1]["lines"] + a["lines"]
+            if a.get("maths_lines") is not None:
+                starts[-1]["maths_lines"] = (starts[-1].get("maths_lines") or []) + a["maths_lines"]
+            starts[-1].setdefault("continued_on", []).append(a["page_no"])
+        elif not a["continued"]:
+            starts.append(dict(a))
+    return found
+
+
+def score_booklet(s: Session, log, booklet: Booklet, capture_pages, row: SchemeRow, scheme: Scheme,
+                  marked: set[tuple[str, str, str]] = frozenset()) -> dict:
+    """Replace this booklet's machine rows, keeping those the teacher decided whose mark still stands (`marked` =
+    current workspace mark keys; a rescan removes marks, so those steps are scored again). Returns counts."""
+    exam = s.get(Exam, booklet.exam_id)
+    threshold = exam.review_threshold
+    cfg = Settings()
+    maths_conf = max(threshold, cfg.maths_min_conf)
+    versions: set[str] = set()
+    decided = set()
+    for m in s.scalars(select(MachineScore).where(MachineScore.booklet_id == booklet.id)).all():
+        key = (m.question_id, m.option_id, m.step_id)
+        if m.status != "open" and key in marked and m.scheme_id == row.id:
+            decided.add(key)
+        else:
+            s.delete(m)
+    s.flush()
+    areas = _locate(s, booklet, capture_pages, {q.id for q in scheme.questions})
+    out = {"steps": 0, "needs_teacher": 0, "confident": 0}
+    for q in scheme.questions:
+        cand = areas.get(q.id, [])
+        area = cand[0] if cand else None
+        for opt in q.options:
+            confident: set[str] = set()
+            for step in opt.steps:
+                if (q.id, opt.id, step.id) in decided:
+                    continue
+                sug, conf, line, low, version = "none", 0.0, "", None, MODEL_VERSION
+                if len(q.options) > 1:
+                    reason = "OR question: the teacher decides which option is marked"
+                elif area is None:
+                    reason = "answer not found: no question number read on the pages (check, or mark not attempted)"
+                elif len(cand) > 1:
+                    reason = f"question number found {len(cand)} times (rough work?): the teacher chooses the answer"
+                elif not step.check_result:
+                    reason = "no automatic check value for this step in the scheme"
+                elif step.check_method != "choice" and area.get("maths_lines"):    # maths reader lines
+                    sug, conf, line, low, reason = _maths(area["maths_lines"], step.check_result, step.check_method)
+                    version = maths_version(area["maths_lines"][0].get("model", "maths reader"))
+                elif not area["lines"]:
+                    reason = "nothing could be read in the answer area"
+                elif step.check_method == "choice":           # MCQ: compare the option letter written
+                    sug, conf, line, reason = _choice(area["lines"], step.check_result)
+                else:
+                    best = None
+                    for ln in area["lines"]:
+                        v = maths.verify_step(ln["text"], step.check_result, step.check_method)
+                        if v.status is maths.Status.EVIDENCED and (best is None or ln["confidence"] > best[1]):
+                            best = (v, ln["confidence"], ln["text"])
+                    if best:
+                        sug, conf, line, reason = "award", float(best[1]), best[2], best[0].reason
+                    else:
+                        confs = [ln["confidence"] for ln in area["lines"]]
+                        sug, conf = "no_award", float(sum(confs) / len(confs))
+                        reason = f"value {step.check_result} not found in the reading (could be a misreading)"
+                prereq_ok = all(pid in confident for pid in step.prerequisites)
+                needs = sug != "award" or conf < threshold or not prereq_ok
+                via_maths = version != MODEL_VERSION
+                if via_maths and sug == "award" and (conf < maths_conf or low is None or low < cfg.maths_min_token):
+                    needs = True
+                    reason += (f"; reader confidence below the maths cut-off ({maths_conf:.2f} mean, "
+                               f"{cfg.maths_min_token:.2f} lowest token)")
+                if sug == "award" and not prereq_ok:
+                    reason += "; a prerequisite step is not confident"
+                if not needs:
+                    confident.add(step.id)
+                s.add(MachineScore(booklet_id=booklet.id, scheme_id=row.id, question_id=q.id, option_id=opt.id,
+                                   step_id=step.id, suggestion=sug, ticks=step.ticks if sug == "award" else 0,
+                                   confidence=round(conf, 4), needs_teacher=needs, reason=reason[:500],
+                                   page_no=area["page_no"] if area else None,
+                                   revision=area["revision"] if area else None, box=area["box"] if area else None,
+                                   line=line, model_version=version))
+                versions.add(version)
+                out["steps"] += 1
+                out["needs_teacher" if needs else "confident"] += 1
+    log.append("system", "machine_scored", booklet_id=booklet.booklet_id, scheme_id=row.id, threshold=threshold,
+               model_version=", ".join(sorted(versions)) or MODEL_VERSION, **out)
+    return out
+
+
+def _maths(lines: list[dict], check: str, method: str) -> tuple[str, float, str, float | None, str]:
+    """Maths reader lines in an answer area -> (suggestion, confidence, line, lowest token prob, reason).
+    Award from the most confident line that verify_step evidences. Empty linear text (notation the checker does not
+    support) or REFER never becomes a no-award: if no line can be checked, the teacher reads the answer."""
+    best, refused, verdicts = None, 0, []
+    for ln in lines:
+        if not ln.get("text"):
+            refused += 1
+            continue
+        v = maths.verify_step(ln["text"], check, method)
+        if v.status is maths.Status.EVIDENCED:
+            if best is None or ln["confidence"] > best[1]["confidence"]:
+                best = (v, ln)
+        elif v.status is maths.Status.REFER:
+            refused += 1
+        else:
+            verdicts.append((v.reason, ln))
+    if best:
+        v, ln = best
+        clash = _contradiction(lines, ln, check)
+        if clash:
+            return "none", float(ln["confidence"]), ln["text"], ln.get("min_conf"), clash
+        return "award", float(ln["confidence"]), ln["text"], ln.get("min_conf"), v.reason
+    extra = f"; {refused} line(s) in notation the checker does not read" if refused else ""
+    if not verdicts:
+        return "none", 0.0, "", None, ("maths reading could not be checked (unsupported notation): the teacher "
+                                       "reads the answer")
+    confs = [float(ln["confidence"]) for _, ln in verdicts]
+    return ("no_award", sum(confs) / len(confs), verdicts[0][1]["text"], None,
+            f"{verdicts[0][0]} (could be a misreading){extra}")
+
+
+_LETTER = re.compile(r"(?:^|[\s:(\[])\(?([a-dA-D])\s*[).\]](?!\w)|(?:option|opt|ans(?:wer)?)\s*[:.\-]?\s*\(?([a-dA-D])\b|^\s*\(?([a-dA-D])\)?\s*$",
+                     re.I)
+
+
+def _contradiction(lines: list[dict], used: dict, check: str) -> str:
+    """Another line in the area that disagrees with the evidencing one: it shares a variable with it and does not
+    evidence the checked value (a different final value, or an invalid chain). '' when consistent."""
+    def symbols(text):
+        try:
+            return {x for p in maths.parse_chain(text) for x in p.value.free_symbols}
+        except Exception:
+            return set()
+    mine = symbols(used["text"])
+    if not mine:
+        return ""
+    for ln in lines:
+        if ln is used or not ln.get("text") or not (mine & symbols(ln["text"])):
+            continue
+        v = maths.verify_step(ln["text"], check, "")
+        if v.status is maths.Status.NOT_EVIDENCED:
+            return f"another line in the answer area disagrees ({ln['text']}: {v.reason}): the teacher decides"
+    return ""
+
+
+def _choice(lines: list[dict], correct: str) -> tuple[str, float, str, str]:
+    """Option letters written in an MCQ answer area. Award only when every letter read is the correct one;
+    a different letter, several letters or none go to the teacher (never guessed from the key)."""
+    found = []
+    for ln in lines:
+        for m in _LETTER.finditer(ln["text"]):
+            found.append(((m.group(1) or m.group(2) or m.group(3)).upper(), float(ln["confidence"]), ln["text"]))
+    letters = {f[0] for f in found}
+    want = correct.strip().strip("()").upper()
+    if not found:
+        return "none", 0.0, "", "no option letter could be read in the answer area"
+    if letters == {want}:
+        best = max(found, key=lambda f: f[1])
+        return "award", best[1], best[2], f"option ({want}) written, matching the key"
+    best = max(found, key=lambda f: f[1])
+    if len(letters) > 1:
+        return "no_award", best[1], best[2], f"several options read ({', '.join(sorted(letters))}): the teacher checks"
+    return "no_award", best[1], best[2], f"option ({best[0]}) read, the key says ({want}) (could be a misreading)"

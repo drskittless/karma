@@ -1,0 +1,4 @@
+# Extra dependencies for the experiments under research/ only (install on top of requirements-dev.txt)
+pyarrow==26.0.1
+pycocotools==2.0.11
+onnx==1.24.0
