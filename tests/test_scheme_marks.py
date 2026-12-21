@@ -136,8 +136,8 @@ def test_unnumbered_key_read_by_answers_when_count_matches_paper():
 GRAPHIC_KEY = """Answer (A) 60                                                   1
 ----------------------------------------------
                          OR
-Solution: (a) sum of zeroes = -3
-          product of zeroes = -54
+Solution: (a) sum of zeroes = -3                              
+          product of zeroes = -54                             
           polynomial x2 + 3x - 54
                          OR
      (b)  other method                                        1
@@ -145,7 +145,7 @@ Solution: (a) sum of zeroes = -3
 ----------------------------------------------
 Solution: LCM x 18 = 306
           LCM = 22,338                                                    1
-          check 22338 / 18
+          check 22338 / 18                                     
 """
 
 GRAPHIC_PAPER = PAPER.replace("Questions no. 1 to 2", "Questions no. 1 to 1").replace("3 to 4", "2 to 3")
