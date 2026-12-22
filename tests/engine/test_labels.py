@@ -156,7 +156,7 @@ def test_another_value_before_the_answer_goes_to_the_teacher(before):
     assert mark(AREA, before + "\nArea = 100 cm^2").marks is None
 
 
-@pytest.mark.parametrize("after", ["Area = l*b*120", "Area = 120", "Area\n120", "Area\n= 120", "Area = 120 x", "120 = Area"])
+@pytest.mark.parametrize("after", ["Area = l*b*120", "Area = l*b", "Area = P*R*T", "Area = 120", "Area\n120", "Area\n= 120", "Area = 120 x", "120 = Area"])
 def test_another_value_after_the_answer_goes_to_the_teacher(after):
     assert mark(AREA, "Area = 100 cm^2\n" + after).marks is None
     assert mark(AREA, "100 cm^2\n" + after).marks is None

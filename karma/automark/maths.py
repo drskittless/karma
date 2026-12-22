@@ -332,8 +332,8 @@ class MathsMarker:
                 def unknown(j):             # a later line nobody can check that may state another final answer
                     if j <= first or explained[j] or unexplained[j]:
                         return False
-                    if labels[j].steps and not labels[j].unclear and not any(ch.isnumeric() for ch in raw[j]):
-                        return False            # `Amount = P + SI` states no value
+                    if labels[j].steps and s.id not in labels[j].steps and not labels[j].unclear and not any(ch.isnumeric() for ch in raw[j]):
+                        return False            # `Amount = P + SI` says nothing about the interest
                     bare = _LABEL.sub("", raw[j].strip(), count=1)
                     unit = None
                     if with_units:
