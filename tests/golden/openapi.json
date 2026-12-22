@@ -407,6 +407,24 @@
     "title": "HTTPValidationError",
     "type": "object"
    },
+   "LineReadOut": {
+    "properties": {
+     "confidence": {
+      "title": "Confidence",
+      "type": "number"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text",
+     "confidence"
+    ],
+    "title": "LineReadOut",
+    "type": "object"
+   },
    "LoginIn": {
     "properties": {
      "password": {
@@ -458,7 +476,7 @@
         "type": "null"
        }
       ],
-      "description": "Base64-encoded PNG",
+      "description": "Base64-encoded PNG or JPEG",
       "title": "Answer Image"
      },
      "answer_text": {
@@ -561,6 +579,14 @@
       "title": "Confidence",
       "type": "number"
      },
+     "lines_read": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/LineReadOut"
+      },
+      "title": "Lines Read",
+      "type": "array"
+     },
      "marks": {
       "anyOf": [
        {
@@ -583,6 +609,11 @@
      "model_version": {
       "title": "Model Version",
       "type": "string"
+     },
+     "provisional": {
+      "default": true,
+      "title": "Provisional",
+      "type": "boolean"
      },
      "question_id": {
       "title": "Question Id",
@@ -4903,7 +4934,7 @@
   },
   "/api/mark-question": {
    "post": {
-    "description": "Mark one standalone answer. For example, send subject `maths`, question_id `Q1`,\nquestion_text `2 + 2?`, max_marks `1`, steps `[{\"id\":\"s1\",\"description\":\"Sum\",\"kind\":\"exact\",\"marks\":1,\n\"accepted\":[\"4\"]}]`, and answer_text `4`. Alternatively send answer_image as a base64 PNG.\nUse integer, decimal-string, or fraction-string marks in the request.",
+    "description": "Mark one standalone answer. For example, send subject `maths`, question_id `Q1`,\nquestion_text `2 + 2?`, max_marks `1`, steps `[{\"id\":\"s1\",\"description\":\"Sum\",\"kind\":\"exact\",\"marks\":1,\n\"accepted\":[\"4\"]}]`, and answer_text `4`. Alternatively send answer_image as a base64 PNG or JPEG.\nMarks are provisional and nothing is saved. 503 means the reading model is missing or busy.\nUse integer, decimal-string, or fraction-string marks in the request.",
     "operationId": "mark_question_api_mark_question_post",
     "parameters": [
      {

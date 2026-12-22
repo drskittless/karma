@@ -1,0 +1,55 @@
+"""The real marking service for the web app. It uses the models reading.py has already loaded, so none loads twice."""
+from __future__ import annotations
+
+from karma.automark import ChoiceMarker, LineReading, MathsMarker
+from karma.automark.service import QuestionMarker
+from karma.contracts.marking import MarkRequest, MarkResult
+from karma_ml.factory import TexTellerReader, normalise_box
+from karma_web import reading
+from karma_web.config import Settings
+
+
+class _SharedReader:
+    """AnswerReader over a model held by reading.py. `lines` and `error` keep what the last read returned or raised."""
+
+    def __init__(self, model_name: str, latex: bool) -> None:
+        self.name, self.latex = model_name or "none", latex
+        self.lines: list[LineReading] = []
+        self.error: reading.ReadingUnavailable | None = None
+
+    def read(self, image: bytes) -> list[LineReading]:
+        bgr = TexTellerReader._decode(image)            # size and pixel limits, then decode
+        height, width = bgr.shape[:2]
+        try:
+            if self.name == "none":
+                raise reading.ReadingUnavailable("this reader is switched off")
+            model = reading._model(self.name)
+            with reading.inference(self.name):
+                found = model.read(bgr)
+        except reading.ReadingUnavailable as e:
+            self.error = e
+            raise
+        self.lines = [LineReading(r.text, float(r.confidence), r.min_conf, normalise_box(r.box, width, height), self.latex)
+                      for r in found]
+        return self.lines
+
+
+class QuestionService:
+    """Marks one question. Make a new one per request: `lines_read` belongs to the last answer.
+    Raises reading.ReadingUnavailable when the model it needs is missing, off or busy; nothing is ever made up."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._readers = (_SharedReader(settings.maths_model, True), _SharedReader(settings.hwr_model, False))
+        maths, text = self._readers
+        self._marker = QuestionMarker(MathsMarker(maths), ChoiceMarker(text))
+
+    def mark(self, req: MarkRequest) -> MarkResult:
+        result = self._marker.mark(req)
+        for reader in self._readers:                    # the markers turn a reader error into a referral
+            if reader.error:
+                raise reader.error
+        return result
+
+    @property
+    def lines_read(self) -> list[LineReading]:
+        return [line for reader in self._readers for line in reader.lines]

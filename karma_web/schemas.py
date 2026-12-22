@@ -165,7 +165,7 @@ class MarkQuestionIn(BaseModel):
     question_text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)]
     max_marks: _MarkInput
     steps: list[MarkQuestionStepIn] = Field(min_length=1, max_length=32)
-    answer_image: str | None = Field(default=None, min_length=1, description="Base64-encoded PNG")
+    answer_image: str | None = Field(default=None, min_length=1, description="Base64-encoded PNG or JPEG")
     answer_text: str | None = Field(default=None, max_length=20_000)
     option_id: _MarkId | None = None
     or_group: _MarkId | None = None
@@ -203,6 +203,11 @@ class MarkQuestionStepOut(BaseModel):
     box: tuple[float, float, float, float] | None
 
 
+class LineReadOut(BaseModel):
+    text: str
+    confidence: float
+
+
 class MarkQuestionOut(BaseModel):
     question_id: str
     marks: str | None
@@ -215,6 +220,8 @@ class MarkQuestionOut(BaseModel):
     model_version: str
     threshold: float
     timings: dict[str, int]
+    lines_read: list[LineReadOut] = []
+    provisional: bool = True
 
 
 class AiConfigIn(BaseModel):
