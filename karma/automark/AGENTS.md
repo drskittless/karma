@@ -21,8 +21,9 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Invariants
 - Auto only when every step is evidenced, nothing contradicts it and the question confidence reaches the threshold; then marks equal the full step marks.
-- Everything else routes to the teacher with `marks=None` and zero awards, never a machine 0: OR groups, non-maths or uncheckable schemes (checked before any reader call), an unavailable or missing reader, unreadable, unsupported or low-confidence lines.
-- Units belong in the scheme value (`616 cm^2`): `mm`, `cm`, `km` and `kg` are single symbols, one-letter units are ordinary letters. A missing or wrong unit goes to the teacher. List both `616` and `616 cm^2` to accept either.
+- With `suggest=True` only, a teacher-routed result may carry a total above 0 as advice, when no step was referred and any missing step could not be hiding in an unread line. Callers must never record it as a mark.
+- Otherwise everything else routes to the teacher with `marks=None` and zero awards, never a machine 0: OR groups, non-maths or uncheckable schemes (checked before any reader call), an unavailable or missing reader, unreadable, unsupported or low-confidence lines.
+- Units are read only when a scheme value carries one (`616 cm^2`). `mm`, `cm`, `km` and `kg` are single symbols; one-letter units are ordinary letters. A missing or wrong unit goes to the teacher, and so do mixed units (`5 m 30 cm`) and zero with a unit. List both `616` and `616 cm^2` to accept either.
 - Checking one answer stops after `CHECK_SECONDS` and the whole question goes to the teacher, so a huge answer cannot block the checker.
 - Student text and reader output are untrusted and never evaluated; any checker failure becomes REFER.
 - A line that shares a variable with the evidencing line but evidences no step's value is a contradiction and refers the step, unless it comes before the solution and the solution satisfies it (`2x = 10`, then `x = 5`).
