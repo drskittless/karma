@@ -18,17 +18,21 @@ Agent: see `.claude/agents/` for canonical roles.
 - Authorization is server-side. Booklet writes use `state.execute` and audited writes. No write locks during model inference.
 - Signed schemes require a stored fingerprint that matches the loaded scheme, including legacy review and sign records.
 - SQLite serializes audit writes across the API and document worker processes. The worker holds a per-database OS lock while processing one durable job. If it exits, another worker can reclaim the job. A rescan during processing schedules one more pass.
+- A crashed worker uses one of the job's three attempts; a normal shutdown does not (`Jobs._stop` returns it, under the worker lock). The worker ignores SIGINT.
+- `WRITE_LOCK` does not stop the worker process. To read rows it writes (audit chain, documents, pages, machine scores) and then write, call `state.begin_write` before the reads, and commit or roll back before inference.
+- The API and the worker each load their own reading models (memory can double) and the busy lock is per process.
+- Reader status is per process: `/api/health` and `/api/admin/readers` show the API process only.
 - Settings, engine, session factory, jobs and the marking queue live on app state; tests build multiple apps per process. Exam deletion keeps a SQLite backup unless the admin opts out.
 - Auto-mark (B-4) stores the returned MarkResult in the op payload (Fractions as strings, without timings_ms); replay applies the recorded payload and never calls MarkingService.
 - The workspace presents evidence only for active automatic step decisions. Measured marking-service time is stored in the live audit, linked to this booklet's recorded auto-mark operations.
 - An enabled exam evaluates confirmed regions against the signed scheme and current oriented page. Revalidate the exam, evidence and workspace under the write lock after the service returns.
-- Auto-marking goes through `marking_queue.MarkingQueue` (one worker, in memory, follows `job_mode`). `get_db` puts it in `Session.info["marking"]`. `views._workspace` reads the queue before checking that its state is current, so an answer no longer listed always shows its result. `KARMA_AUTO_MARKER=real` also treats a page with `text_source` "none" as unread unless confirmed blank.
+- Auto-marking goes through `marking_queue.MarkingQueue` (one thread in the API process, in memory; runs for `job_mode` `process` and `thread`, in the request for `inline`). `get_db` puts it in `Session.info["marking"]`. `views._workspace` reads the queue before checking that its state is current, so an answer no longer listed always shows its result. `KARMA_AUTO_MARKER=real` also treats a page with `text_source` "none" as unread unless confirmed blank.
 - A region box fits only the page image it was drawn on (`processing.shown_sha`). `POST .../regions` returns 409, writing nothing, when the optional `view_sha` is not that image. The queue keeps the image with each item (in memory), and a question whose page has turned since is referred without calling the marker.
 
 - Interactive reads have three limits: 30 s waiting for a busy model, 120 s for the read, 300 s for a first load. Batch reads keep one deadline (`JOB_WAIT_S`); a batch model load waits `JOB_WAIT_S` for a busy model and has another `JOB_WAIT_S` to load.
 - `run_inference` runs each model's loads and reads on one long-lived daemon thread (a new thread per call leaks PyTorch threads and memory).
-- A busy or timed-out text model saves no row for pages still needing OCR; the document is `failed` and processing it again reads only those pages.
-- A busy or missing maths model, or a load that times out, gives the attempt back (read timeouts count). A page cut short stays pending unless that was its last counted attempt.
+- A busy or timed-out text model saves no row for pages still needing OCR; the document is `failed` and processing it again reads only those pages. The job retries at once, three attempts in total; then it stays `failed` until "Process again".
+- A busy or missing maths model, or a load that times out, gives the attempt back (read timeouts count). A page cut short stays pending unless that was its last counted attempt. A page attempt is saved before inference and a shutdown does not return it.
 - Every machine score of an answer goes to the teacher when its maths reading is incomplete: a page it touches lost a line (failed, blank or zero confidence: `DocumentPage.maths_incomplete`), a maths read of a page was tried and did not finish (`maths_lines` NULL, `maths_attempts` > 0), or only some of its pages were read. With no maths read tried (model off, missing or busy, non-maths exam, rotation) PP-OCR lines are scored.
 
 ## Test
@@ -36,4 +40,4 @@ Agent: see `.claude/agents/` for canonical roles.
 - `tests/test_documents.py` exercises persisted maths retries, per-crop recovery and bounded model calls. The worker retains the per-model reservation until inference ends, including after a caller timeout.
 
 ## Last verified
-- 2026-12-23; owners and public API checked against code.
+- 2026-12-23; owners, public API, job, shutdown and write-lock rules checked against code.

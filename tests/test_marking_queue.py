@@ -1,5 +1,7 @@
 """Background auto-marking and the choice of marker (issue #20). Fakes only; no real models."""
+import sqlite3
 import threading
+import time
 from dataclasses import replace
 
 import pytest
@@ -8,13 +10,14 @@ from sqlalchemy import func, select
 
 from karma.contracts.fake import FakeMarkingService
 from karma.marking.workspace import AUTO_MARK_ACTOR
-from karma_web import autoscore, demo, processing, reading
+from karma_web import autoscore, demo, jobs, processing, reading
 from karma_web.api import create_app
 from karma_web.config import Settings
-from karma_web.db import AuditRow, Booklet, DocumentPage, Exam, Operation, Region
+from karma_web.db import AuditRow, Booklet, Document, DocumentPage, Exam, Operation, Region
 from karma_web.marking_queue import MarkingQueue
 from karma_web.state import WRITE_LOCK
 from tests.test_auto_mark import _result, _toggle
+from tests.test_documents import held_work, wait_for
 from tests.test_web_api import H, client, h, ready_booklet, region, settings, signoff, step, upload_booklet, ws  # noqa: F401
 
 
@@ -506,3 +509,74 @@ def test_a_box_drawn_on_an_outdated_screen_writes_nothing(client, H, monkeypatch
     assert post(view_sha=shown(client, H, bid)).status_code == 200 and marker.calls == ["Q22"]
     after = written(client)
     assert post(view_sha=seen).status_code == 200 and written(client) == after      # a used op_id: as before
+
+
+def test_process_mode_marks_a_region_while_the_document_worker_reads(client, H, monkeypatch, use, settings):
+    monkeypatch.setattr(autoscore, "marking_service", Marker())
+    e, bid = booklet(client, H)
+    with TestClient(create_app(replace(settings, job_mode="off"))) as off:
+        other = upload_booklet(off, H, e["id"], "BK0002")["document"]["doc_id"]     # its job waits for the worker
+    monkeypatch.setattr(jobs, "_work", held_work)
+    hold = settings.app_dir / "hold"
+    hold.touch()
+    app = create_app(replace(settings, job_mode="process"))
+    with TestClient(app) as server:
+        try:
+            wait_for((settings.app_dir / "entered").exists)
+            draw(server, H, bid)
+            wait_for(lambda: ws(server, H, bid)["marks"], 10)
+            assert {m["examiner"] for m in ws(server, H, bid)["marks"]} == {AUTO_MARK_ACTOR}
+            with app.state.sessions() as s:
+                assert s.scalar(select(Document).where(Document.doc_id == other)).status == "processing"
+        finally:
+            hold.unlink()
+            app.state.marking.close()
+
+
+def test_another_process_cannot_change_the_answer_between_recheck_and_commit(client, H, monkeypatch, settings):
+    """The document worker is another process: WRITE_LOCK does not stop it, the database write lock must."""
+    monkeypatch.setattr(autoscore, "marking_service", Marker())
+    _, bid = booklet(client, H)
+    execute, blocked = autoscore.execute, []
+
+    def write_first(*args, **kwargs):
+        conn = sqlite3.connect(settings.app_dir / "karma.db", timeout=0.1)
+        try:
+            with conn:
+                conn.execute("UPDATE document_pages SET text_source = 'none' WHERE page_no = 4")
+        except sqlite3.OperationalError as exc:
+            blocked.append(str(exc))
+        finally:
+            conn.close()
+        return execute(*args, **kwargs)
+
+    monkeypatch.setattr(autoscore, "execute", write_first)
+    assert draw(client, H, bid)["marks"]
+    assert blocked == ["database is locked"]
+
+
+def test_a_recheck_that_drops_the_answer_releases_the_database(client, H, monkeypatch, settings):
+    e, b = ready_booklet(client, H)
+    rid = draw(client, H, b["id"])["regions"][0]["id"]              # auto-mark still off
+    assert _toggle(client, H, e, True).status_code == 200
+    review = autoscore._review_result
+
+    def switched_off_meanwhile(*args):
+        out = review(*args)
+        with client.app.state.sessions() as s:
+            s.scalar(select(Exam)).auto_mark = False
+            s.commit()
+        return out
+
+    monkeypatch.setattr(autoscore, "_review_result", switched_off_meanwhile)
+    with client.app.state.sessions() as s:
+        booklet_row = s.get(Booklet, b["id"])
+        revision = ws(client, H, b["id"])["revisions"]["Q22"]
+        autoscore.mark_confirmed_region(s, booklet_row, rid, revision, settings)
+        conn = sqlite3.connect(settings.app_dir / "karma.db", timeout=0, isolation_level=None)
+        try:
+            conn.execute("BEGIN IMMEDIATE")                         # while the marking session is still open
+            conn.execute("ROLLBACK")
+        finally:
+            conn.close()
+    assert auto_ops(client) == []

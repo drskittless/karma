@@ -1,8 +1,9 @@
 """Background auto-marking: one worker marks one answer at a time.
 
 The queue lives in memory only. After a restart it is empty and an unmarked question stays pending for the teacher.
-Modes follow processing.Jobs (KARMA_JOB_MODE): "thread" (background worker), "inline" (inside the request; tests)
-or "off" (never marks). A model read that hangs blocks the queue; teachers can still mark."""
+Modes follow processing.Jobs (KARMA_JOB_MODE): "process" or "thread" (a background thread in the API process, not
+in the document worker), "inline" (inside the request; tests) or "off" (never marks). A model read that hangs blocks
+the queue; teachers can still mark."""
 from __future__ import annotations
 
 import queue
@@ -21,12 +22,12 @@ class MarkingQueue:
         self._pending: dict[int, tuple[int, str, int, str | None]] = {}
         self._todo: queue.SimpleQueue[int | None] = queue.SimpleQueue()
         self._thread: threading.Thread | None = None
-        if self.mode == "thread":
+        if self.mode in ("process", "thread"):
             self._thread = threading.Thread(target=self._run, name="karma-marking", daemon=True)
             self._thread.start()
 
     def submit(self, booklet_pk: int, question_id: str, region_id: int, revision: int, view_sha: str | None = None) -> None:
-        if self.mode not in ("thread", "inline"):
+        if self.mode not in ("process", "thread", "inline"):
             return
         with self._lock:
             if region_id in self._pending:

@@ -14,7 +14,8 @@ been validated on answer booklets, so its boxes would be unverified; this is rep
 
 Every reading is a raw, unconfirmed machine reading. Nothing here produces a mark. If the model is unavailable the
 page is stored with text_source 'none' and the examiner transcribes manually. A busy or timed-out model is temporary:
-pages still needing OCR are not stored, the document is 'failed', and processing it again reads them.
+pages still needing OCR are not stored, the document is 'failed', and processing it again reads them (jobs.py
+retries automatically, MAX_ATTEMPTS in total).
 
 The durable queue is in jobs.py. Pages are committed one by one so interrupted work can resume.
 """
@@ -387,8 +388,8 @@ def process_document(Sessions, settings, doc_pk: int) -> None:
                     s.add(row)
                     done.add((page_no, rev))
                     counts["model"] += 1
-                d.pages_done = len(done)
-                s.commit()
+                    d.pages_done = len(done)
+                    s.commit()                              # per page, so API writes are not kept waiting
             if d.kind == "answer_booklet":
                 flag_blur(s.scalars(select(DocumentPage).where(DocumentPage.document_id == d.id)).all())
                 s.commit()

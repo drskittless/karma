@@ -4,10 +4,11 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
-from sqlalchemy import null
+from sqlalchemy import null, select
 
 from karma_web import demo, processing, reading
-from karma_web.db import Document, DocumentPage, MachineScore, make_engine, make_sessionmaker
+from karma_web.db import Document, DocumentPage, MachineScore, Operation, Region, make_engine, make_sessionmaker
+from karma_web.routers import machine
 from karma_ml.hwr.recognizers import Reading
 from tests.test_web_api import H, client, settings, setup_exam, upload_booklet  # noqa: F401
 
@@ -33,12 +34,12 @@ class _Stub:
                 Reading("y = 7", 0.95, (10, y(0.70), 300, y(0.73)))]
 
 
-def _exam_with_checkable_q22(client, H):
+def _exam_with_checkable_q22(client, H, second_check="9"):
     e, _ = setup_exam(client, H, signed=False)
     doc = demo.scheme_doc("v-auto")
     q22 = next(q for q in doc["questions"] if q["id"] == "Q22")
     q22["options"][0]["steps"][0]["check_result"] = "2"           # S1 checkable; S2 ("9") will not be found
-    q22["options"][0]["steps"][1]["check_result"] = "9"
+    q22["options"][0]["steps"][1]["check_result"] = second_check
     sc = client.post(f"/api/exams/{e['id']}/schemes", json={"version": "v-auto", "doc": doc}, headers=H["admin"]).json()
     assert client.post(f"/api/schemes/{sc['id']}/activate", headers=H["admin"]).status_code == 200
     return e
@@ -327,3 +328,122 @@ def test_a_failed_line_is_remembered_when_the_model_then_becomes_busy(client, H,
     # a later complete read clears it
     assert _maths_read(sessions, settings, monkeypatch, pk, lambda y: ("x = 2", 0.999))[0] == (2, 0)
     assert _rescore(sessions, b["id"])["S1"][:2] == ("award", False)
+
+
+def test_teacher_decision_survives_the_worker_scoring_again(client, H, monkeypatch):
+    """The document worker replaces open machine rows; it can do so between the mark and the row update."""
+    stub = _Stub()
+    monkeypatch.setattr(processing, "_model", lambda st: (stub, ""))
+    e = _exam_with_checkable_q22(client, H)
+    client.post(f"/api/exams/{e['id']}/ai", json={"enabled": True, "authorisation_ref": "BOARD-AUTH-1", "confirm": True},
+                headers=H["admin"])
+    stub.order.clear()
+    bid = client.post(f"/api/exams/{e['id']}/booklets", data={"booklet_id": "BK0001"},
+                      files={"file": ("s.pdf", demo.booklet_pdf("BK0001"))}, headers=H["scanner"]).json()["id"]
+    client.post(f"/api/booklets/{bid}/pages/3/blank", headers=H["scanner"])
+    assert client.post(f"/api/booklets/{bid}/release", headers=H["scanner"]).status_code == 200
+    client.post(f"/api/exams/{e['id']}/booklets", data={"booklet_id": "BK0002"},      # its rows take the next ids,
+                files={"file": ("s.pdf", demo.booklet_pdf("BK0002", seed=5))}, headers=H["scanner"])   # so ids move
+    items = client.get(f"/api/booklets/{bid}/machine-review", headers=H["teacher"]).json()["items"]
+    item = next(i for i in items if (i["question_id"], i["step_id"]) == ("Q22", "S1"))
+    execute = machine.execute
+
+    def execute_then_rescore(s, b, kind, *args, **kwargs):
+        out = execute(s, b, kind, *args, **kwargs)
+        if kind == "ws_step":
+            with client.app.state.sessions() as worker:
+                assert processing.auto_score(worker, bid) is not None
+        return out
+
+    monkeypatch.setattr(machine, "execute", execute_then_rescore)
+    r = client.post(f"/api/machine-scores/{item['id']}/decide", json={"decision": "award"}, headers=H["teacher"])
+    assert r.status_code == 200, r.text
+    row = next(i for i in r.json()["items"] if (i["question_id"], i["step_id"]) == ("Q22", "S1"))
+    assert (row["status"], row["decided_by"]) == ("accepted", "teacher")
+
+
+def _scored_booklet(client, H, monkeypatch, second_check="9"):
+    """A released booklet with machine rows for Q22 S1 and S2, marking not started."""
+    stub = _Stub()
+    monkeypatch.setattr(processing, "_model", lambda st: (stub, ""))
+    e = _exam_with_checkable_q22(client, H, second_check)
+    client.post(f"/api/exams/{e['id']}/ai", json={"enabled": True, "authorisation_ref": "BOARD-AUTH-1", "confirm": True},
+                headers=H["admin"])
+    stub.order.clear()
+    bid = client.post(f"/api/exams/{e['id']}/booklets", data={"booklet_id": "BK0001"},
+                      files={"file": ("s.pdf", demo.booklet_pdf("BK0001"))}, headers=H["scanner"]).json()["id"]
+    client.post(f"/api/booklets/{bid}/pages/3/blank", headers=H["scanner"])
+    assert client.post(f"/api/booklets/{bid}/release", headers=H["scanner"]).status_code == 200
+    items = client.get(f"/api/booklets/{bid}/machine-review", headers=H["teacher"]).json()["items"]
+    return bid, {i["step_id"]: i for i in items if i["question_id"] == "Q22"}
+
+
+def _replace_row(client, mid, reused_by=None):
+    """What the document worker can do at any moment: the row goes, and its id may be taken by another step."""
+    with client.app.state.sessions() as s:
+        old = s.get(MachineScore, mid)
+        copy = {c.name: getattr(old, c.name) for c in MachineScore.__table__.columns}
+        s.delete(old)
+        s.commit()
+        if reused_by:
+            other = s.get(MachineScore, reused_by)
+            s.add(MachineScore(**{**copy, "step_id": other.step_id, "suggestion": other.suggestion}))
+            s.delete(other)
+            s.commit()
+
+
+def _marks(client, H, bid):
+    w = client.get(f"/api/booklets/{bid}/workspace", headers=H["teacher"]).json()
+    return [(m["step_id"], m["decision"]) for m in w.get("marks", [])]
+
+
+@pytest.mark.parametrize("reused", [False, True])
+def test_rescore_before_the_region_is_saved_keeps_the_step_the_teacher_saw(client, H, monkeypatch, reused):
+    bid, items = _scored_booklet(client, H, monkeypatch)
+    create = machine.create_region
+
+    def rescore_then_create(*args, **kwargs):
+        _replace_row(client, items["S1"]["id"], items["S2"]["id"] if reused else None)
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(machine, "create_region", rescore_then_create)
+    r = client.post(f"/api/machine-scores/{items['S1']['id']}/decide", json={"decision": "award"}, headers=H["teacher"])
+    assert r.status_code == 200, r.text
+    assert _marks(client, H, bid) == [("S1", "award")]
+
+
+@pytest.mark.parametrize("reused", [False, True])
+def test_rescore_before_anything_is_written_asks_the_teacher_to_reload(client, H, monkeypatch, reused):
+    bid, items = _scored_booklet(client, H, monkeypatch)
+    check = machine.open_exam
+
+    def rescore_after_read(*args):
+        _replace_row(client, items["S1"]["id"], items["S2"]["id"] if reused else None)
+        return check(*args)
+
+    monkeypatch.setattr(machine, "open_exam", rescore_after_read)
+    r = client.post(f"/api/machine-scores/{items['S1']['id']}/decide", json={"decision": "award"}, headers=H["teacher"])
+    assert r.status_code == 409 and "reload" in r.text.lower(), r.text
+    with client.app.state.sessions() as s:
+        assert s.scalar(select(Region)) is None and s.scalar(select(Operation).where(Operation.kind == "start_marking")) is None
+
+
+def test_approve_confident_skips_a_row_that_changed_meanwhile(client, H, monkeypatch):
+    bid, items = _scored_booklet(client, H, monkeypatch, second_check="7")
+    assert [items[k]["suggestion"] for k in ("S1", "S2")] == ["award", "award"]
+    execute = machine.execute
+
+    def change_the_second_row(s, b, kind, *args, **kwargs):
+        out = execute(s, b, kind, *args, **kwargs)
+        if kind == "ws_step":
+            with client.app.state.sessions() as worker:
+                row = worker.get(MachineScore, items["S2"]["id"])
+                row.suggestion, row.ticks = "no_award", 0
+                worker.commit()
+        return out
+
+    monkeypatch.setattr(machine, "execute", change_the_second_row)
+    r = client.post(f"/api/booklets/{bid}/approve-confident", headers=H["teacher"])
+    assert r.status_code == 200, r.text
+    assert _marks(client, H, bid) == [("S1", "award")]
+    assert r.json()["counts"]["decided"] == 1

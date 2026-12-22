@@ -5,6 +5,7 @@ import io
 import logging
 import threading
 import uuid
+from dataclasses import dataclass, fields
 from fractions import Fraction
 from typing import Annotated
 
@@ -24,7 +25,7 @@ from karma_web.deps import _404, booklet_or_404, Cfg, current_user, DB, get_cfg,
 from karma_web.marking_service import QuestionService
 from karma_web.reading import ReadingUnavailable
 from karma_web.schemas import MachineDecideIn, LineReadOut, MarkQuestionIn, MarkQuestionOut, MarkQuestionStepOut
-from karma_web.state import audited, execute, load
+from karma_web.state import WRITE_LOCK, audited, begin_write, execute, load
 from karma_web.workspace_ops import _evidence_for, create_region
 
 router = APIRouter()
@@ -264,8 +265,43 @@ def machine_review(bid: int, u: Me, s: DB):
                     "confidence is the reading model's own and is not yet calibrated against teacher marks."}
 
 
-def _teacher_decides(s: Session, u: User, b: Booklet, r: MachineScore, decision: str, reason: str) -> None:
-    """Record the TEACHER's decision for one step through the normal command path (region + ws_step)."""
+@dataclass(frozen=True)
+class _Seen:
+    """The machine row the teacher is deciding, copied before any write. The document worker may score again at any
+    moment: an ORM row then reloads as deleted, or (SQLite reuses ids) as another step."""
+    id: int
+    scheme_id: int
+    question_id: str
+    option_id: str
+    step_id: str
+    suggestion: str
+    page_no: int | None
+    revision: int | None
+    box: list | None
+    confidence: float
+
+
+def _seen(r: MachineScore) -> _Seen:
+    return _Seen(**{f.name: getattr(r, f.name) for f in fields(_Seen)})
+
+
+def _still_open(s: Session, booklet_pk: int, seen: _Seen) -> bool:
+    """Whether the row is still the same step with the same suggestion, undecided."""
+    with WRITE_LOCK:
+        begin_write(s)
+        now = s.execute(select(MachineScore.question_id, MachineScore.option_id, MachineScore.step_id,
+                               MachineScore.suggestion, MachineScore.status)
+                        .where(MachineScore.id == seen.id, MachineScore.booklet_id == booklet_pk)).first()
+        s.commit()                                   # nothing written: only releases the database
+    return now is not None and tuple(now) == (seen.question_id, seen.option_id, seen.step_id, seen.suggestion, "open")
+
+
+def _teacher_decides(s: Session, u: User, b: Booklet, r: _Seen, decision: str, reason: str) -> bool:
+    """Record the TEACHER's decision for one step through the normal command path (region + ws_step). False, with
+    nothing written, if the row changed since it was read. The writes use only the copy `r`, so a rescore after this
+    check cannot move the decision to another step."""
+    if not _still_open(s, b.id, r):
+        return False
     st = load(s, b)
     if st.ws is None:
         if not st.capture.released:
@@ -287,22 +323,30 @@ def _teacher_decides(s: Session, u: User, b: Booklet, r: MachineScore, decision:
         "decision": decision, "reason": reason, "evidence": _evidence_for(s, st, r.question_id, r.option_id),
         "expected_revision": st.ws.revision(r.question_id)}, u.username)
     with audited(s) as log:
-        r.status = "accepted" if decision == r.suggestion else "changed"
-        r.decided_by = u.username
+        # the worker may have scored again: update the current row for this same step, if any
+        row = s.scalars(select(MachineScore).where(
+            MachineScore.booklet_id == b.id, MachineScore.scheme_id == r.scheme_id,
+            MachineScore.question_id == r.question_id, MachineScore.option_id == r.option_id,
+            MachineScore.step_id == r.step_id).execution_options(populate_existing=True)).first()
+        if row is not None:
+            row.status, row.decided_by = "accepted" if decision == r.suggestion else "changed", u.username
         log.append(u.username, "machine_score_decided", booklet_id=b.booklet_id, machine_score_id=r.id,
                    question_id=r.question_id, step_id=r.step_id, suggestion=r.suggestion, decision=decision)
+    return True
 
 
 @router.post("/api/machine-scores/{mid}/decide")
 def machine_decide(mid: int, body: MachineDecideIn, u: Me, s: DB):
     need(u, "mark")
-    r = s.get(MachineScore, mid) or _404("machine score")
-    b = booklet_or_404(s, r.booklet_id, u)
+    row = s.get(MachineScore, mid) or _404("machine score")
+    r, b = _seen(row), booklet_or_404(s, row.booklet_id, u)
     _ai_exam(s, b)
     open_exam(s, b.exam_id)
     if body.decision == "hold" and len(body.reason.strip()) < 3:
         raise HTTPException(422, "say why the step is held")
-    _teacher_decides(s, u, b, r, body.decision, body.reason or "teacher decision in snippet review")
+    if not _teacher_decides(s, u, b, r, body.decision, body.reason or "teacher decision in snippet review"):
+        raise HTTPException(409, "the machine scores changed while you were deciding: reload the page and check "
+                                 "this step again")
     return machine_review(b.id, u, s)
 
 
@@ -317,7 +361,7 @@ def approve_confident(bid: int, u: Me, s: DB):
                                                 MachineScore.needs_teacher.is_(False),
                                                 MachineScore.suggestion == "award")
                      .order_by(MachineScore.id)).all()
-    for r in rows:
-        _teacher_decides(s, u, b, r, r.suggestion,
+    for r in [_seen(row) for row in rows]:          # all copied before the first write
+        _teacher_decides(s, u, b, r, r.suggestion,          # a row that changed meanwhile is left for the teacher
                          f"teacher accepted machine suggestion (confidence {r.confidence:.0%})")
     return machine_review(bid, u, s)

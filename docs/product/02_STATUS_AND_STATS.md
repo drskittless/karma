@@ -28,7 +28,7 @@ Dead, unused and incorrect code is flagged **once**, in [audit/00_AUDIT_SUMMARY.
 | Theory marking (MiniLM + NLI) | Experiment, not wired | Moved to `research/theory/` in Phase 1 |
 | Layout detection model | Experiment, not wired | Moved to `research/layout/` in Phase 1 |
 | English/language marking | Not started | |
-| Durable jobs (M23) | Thin | Thread worker, no persistent queue |
+| Durable jobs (M23) | Thin | Persistent SQLite queue and a supervised worker process; one machine, no distributed queue |
 | Security for real data (MFA, centre isolation, encryption) | Not started | Repo task T022 |
 
 **Repo task ledger** (`CBSE/docs/TASKS.md`): 40 tasks (T000–T039). 34 done, 2 blocked, 3 to-do, 1 dropped.

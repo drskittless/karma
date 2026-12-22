@@ -15,7 +15,7 @@ from karma_web import schemes_io
 from karma_web.db import Booklet, ExportRow
 from karma_web.deps import booklet_or_404, DB, exam_for, marking_state, Me, need, open_exam
 from karma_web.schemas import ReasonIn, SignoffIn
-from karma_web.state import audited, load
+from karma_web.state import audited, begin_write, load
 from karma_web.views import _booklet_summary, _report, _report_csv, _result, _results_rows, _stats
 
 router = APIRouter()
@@ -49,6 +49,7 @@ def signoff(bid: int, body: SignoffIn, u: Me, s: DB):
                             "decides which), then finalise.")
     from karma_web.state import WRITE_LOCK
     with WRITE_LOCK:
+        begin_write(s)                                   # the document worker appends to the audit chain too
         st = load(s, st.booklet)                         # fresh state under the lock
         try:
             payload = export(st.capture, st.scheme, st.ws, submitted, u.username, st.audit)

@@ -11,7 +11,7 @@ SQLAlchemy 2 models in `karma_web/db.py`; schema changes by Alembic (`karma_web/
 | `files` | Content-addressed uploaded files: `sha256` (key), `path`, `mime`, `size`, `original_name`, `created_at` |
 | `exams` | Examinations: set ID, class, subject, session, marks, AI-suggestion setting, auto-mark setting, review threshold, reader route, closed state, demo flag |
 | `documents` | One uploaded PDF (answer booklet, question paper or answer key) with processing status and counters |
-| `document_jobs` | One pending or running job per document. Stores attempts and whether to repeat processing after a rescan |
+| `document_jobs` | One pending or running job per document. Stores attempts and whether to repeat processing after a rescan. Crashes use an attempt; normal shutdowns do not. The worker is another process, so code that reads rows it writes and then writes (audit chain, documents, pages, machine scores) takes the database write lock (`state.begin_write`) before reading |
 | `document_pages` | Per page revision: rendered image, oriented working copy, extracted text with boxes, quality |
 | `region_suggestions` | Candidate answer regions from question numbers read on a page; inert until a teacher accepts |
 | `schemes` | Versioned marking schemes per exam (unique exam + version), status `draft`, `reviewed` or `signed` (`signed` is the active scheme; the API reports it as active) |

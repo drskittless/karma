@@ -7,6 +7,7 @@ import errno
 import logging
 import multiprocessing
 import os
+import signal
 import time
 from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path
@@ -19,6 +20,8 @@ from karma_web.state import begin_write
 
 MAX_ATTEMPTS = 3
 POLL_SECONDS = 0.25
+RETRY_SECONDS, MAX_RETRY_SECONDS = 0.5, 30.0  # wait after a failed start or a short-lived worker; doubles
+HEALTHY_SECONDS = 10.0  # a worker that lived this long is restarted at once
 logger = logging.getLogger(__name__)
 
 
@@ -58,6 +61,7 @@ class Jobs:
         url = make_url(settings.db_url)
         path = Path(url.database).resolve()
         self.lock_path = path.with_name(path.name + ".jobs.lock")
+        self.claim = None  # in a supervised worker: shared with the supervisor, the claimed document id or 0
 
     def after_commit(self, s, document: Document) -> None:
         """Inline mode drains the same queue before returning to the caller."""
@@ -90,6 +94,8 @@ class Jobs:
                     return True
                 job.attempts += 1
                 job.running = True
+                if self.claim is not None:
+                    self.claim.value = pk
 
             try:
                 process_document(self.Sessions, self.settings, pk)
@@ -114,6 +120,8 @@ class Jobs:
                             d.status, job.running = "queued", False
                         else:
                             s.delete(job)
+            if self.claim is not None:
+                self.claim.value = 0
             return True
 
     @asynccontextmanager
@@ -130,31 +138,84 @@ class Jobs:
                 await supervisor
 
     async def _supervise(self) -> None:
-        worker = None
+        context = multiprocessing.get_context("spawn")
+        worker = claim = None
+        started, failures = 0.0, 0
         try:
             while True:
                 if worker is None or not worker.is_alive():
                     if worker is not None:
+                        failures = failures + 1 if time.monotonic() - started < HEALTHY_SECONDS else 0
                         logger.warning("Document worker exited (%s); restarting", worker.exitcode)
                         worker.close()
-                    worker = multiprocessing.get_context("spawn").Process(
-                        target=_work, args=(self.settings,), name="karma-jobs", daemon=True)
-                    worker.start()
+                        worker = None
+                        await _back_off(failures)
+                    try:
+                        claim = context.RawValue("q", 0)     # no lock: a killed worker must not leave one held
+                        candidate = context.Process(target=_work, args=(self.settings, claim), name="karma-jobs",
+                                                    daemon=True)
+                        candidate.start()
+                    except Exception:                        # e.g. out of memory: documents stay queued
+                        failures += 1
+                        logger.exception("Document worker could not start; trying again")
+                        await _back_off(failures)
+                        continue
+                    worker, started = candidate, time.monotonic()
                 await asyncio.sleep(POLL_SECONDS)
         finally:
-            if worker is not None and worker.pid is not None:
-                if worker.is_alive():
-                    worker.terminate()
-                    worker.join(timeout=2)
-                    if worker.is_alive():
-                        worker.kill()
-                        worker.join()
-                worker.close()
+            if worker is not None:
+                self._stop(worker, claim)
+
+    def _stop(self, worker, claim) -> None:
+        """Stop the worker for a server shutdown; the job it was still running does not lose an attempt."""
+        if worker.pid is None:  # never started
+            return
+        alive = worker.is_alive()  # a worker that already died on its own has used its attempt
+        if alive:
+            worker.terminate()
+            worker.join(timeout=2)
+            if worker.is_alive():
+                worker.kill()
+                worker.join()
+        worker.close()
+        if alive and claim.value:
+            try:
+                self._release(claim.value)
+            except Exception:
+                logger.exception("Could not return the attempt of interrupted job %s", claim.value)
+
+    def _release(self, pk: int) -> None:
+        deadline = time.monotonic() + 1  # Windows may free a killed process's lock slightly late
+        while True:
+            with _worker_lock(self.lock_path) as acquired:
+                if acquired:
+                    with self.Sessions.begin() as s:
+                        begin_write(s)
+                        job = s.get(DocumentJob, pk)
+                        if job is None or not job.running:
+                            return
+                        d = s.get(Document, pk)
+                        if d.status in ("queued", "processing"):  # not an outcome still waiting for its ack
+                            job.attempts, job.running = max(0, job.attempts - 1), False
+                            d.status, d.message = "queued", ""
+                    return
+            if time.monotonic() >= deadline:  # another server's worker holds it: leave its jobs alone
+                return
+            time.sleep(0.05)
 
 
-def _work(settings) -> None:
+async def _back_off(failures: int) -> None:
+    if failures:
+        await asyncio.sleep(min(RETRY_SECONDS * 2 ** min(failures - 1, 16), MAX_RETRY_SECONDS))
+
+
+def _work(settings, claim=None) -> None:
+    for name in ("SIGINT", "SIGBREAK"):  # Ctrl+C and Ctrl+Break reach the child too; only the supervisor stops it
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
     engine = make_engine(settings.db_url)
     jobs = Jobs(make_sessionmaker(engine), settings)
+    jobs.claim = claim
     parent = multiprocessing.parent_process()
     while parent.is_alive():
         if not jobs.run_one():
