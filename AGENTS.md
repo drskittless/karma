@@ -79,6 +79,7 @@ Root files:
 
 ## Folder map
 - `docs/`: product, team and memory docs.
+- `eval/`: evaluation harness and calibrated thresholds; never imported by production code.
 - `frontend/`: React 19 + Vite + Tailwind client.
 - `karma/`: pure marking rules (no DB or web), including the frozen `contracts/`.
 - `karma_ml/`: local CPU readers and the local LLM client.
