@@ -277,3 +277,14 @@ def test_a_large_costly_request_is_cut_off(monkeypatch):
     t0 = time.perf_counter()
     result = run(request(steps, 32, answer_text="\n".join(f"{n}*(a+b+c)^8/(d+f+g)^6" for n in range(2, 60))))
     assert result.route == "teacher" and time.perf_counter() - t0 < 30       # hours without the limit
+
+
+def test_a_costly_later_line_is_cut_off_too(monkeypatch):
+    import time
+
+    from karma.automark import maths as marker
+    monkeypatch.setattr(marker, "CHECK_SECONDS", 0.5)
+    steps = [step()] + [step(f"T{n}", accepted=tuple(str(100 * n + k) for k in range(8))) for n in range(1, 32)]
+    t0 = time.perf_counter()
+    result = run(request(steps, 32, answer_text="x = 2\nAns 29*(a+b+c)^8/(d+f+g)^6"))
+    assert result.route == "teacher" and time.perf_counter() - t0 < 10

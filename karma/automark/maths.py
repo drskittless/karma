@@ -215,10 +215,11 @@ class MathsMarker:
                 def unknown(j):             # a later line nobody can check that may state another final answer
                     if j <= first or explained[j] or unexplained[j]:
                         return False
-                    in_time()
                     bare = _LABEL.sub("", raw[j].strip(), count=1)
-                    if any(_verify(bare, v, "") is _EV for t in steps for v in t.accepted):
-                        return False            # "answer 118" repeats the accepted value
+                    for v in {v for t in steps for v in t.accepted}:
+                        in_time()
+                        if _verify(bare, v, "") is _EV:
+                            return False        # "answer 118" repeats the accepted value
                     return _says_something(raw[j]) or lines[j][1] < self.threshold
 
                 clash = next((j for j in range(len(lines)) if unexplained[j] and conflicts(j)), None)
