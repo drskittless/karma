@@ -20,6 +20,10 @@ Agent: see `.claude/agents/` for canonical roles.
 - Settings, engine, session factory and jobs live on app state; tests build multiple apps per process. Exam deletion keeps a SQLite backup unless the admin opts out.
 - Auto-mark (B-4) stores the returned MarkResult in the op payload (Fractions as strings, without timings_ms); replay applies the recorded payload and never calls MarkingService.
 
+- Interactive reads have three limits: 30 s waiting for a busy model, 120 s for the read, 300 s for a first load. Batch calls keep one deadline (`JOB_WAIT_S`).
+- A busy or timed-out text model saves no row for pages still needing OCR; the document is `failed` and processing it again reads only those pages.
+- A busy or missing maths model gives the attempt back (timeouts count). A page cut short stays pending unless that was its last counted attempt.
+
 ## Test
 - `uv run --frozen python -m pytest -q tests/test_web_api.py tests/test_roles_workflow.py tests/test_route_inventory.py`
 - `tests/test_documents.py` exercises persisted maths retries, per-crop recovery and bounded model calls. The worker retains the per-model reservation until inference ends, including after a caller timeout.

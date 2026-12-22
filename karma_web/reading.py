@@ -18,7 +18,9 @@ _errors: dict[str, str] = {}                   # last load failure per model, fo
 _busy_lock = threading.Lock()
 _busy: dict[str, threading.Lock] = {}          # one inference at a time per model
 
-INFERENCE_TIMEOUT_S = 30.0
+INFERENCE_TIMEOUT_S = 30.0                     # wait for a busy model
+READ_TIMEOUT_S = 120.0                         # one interactive region read
+LOAD_TIMEOUT_S = 300.0                         # first load of a model
 
 
 class ReadingUnavailable(RuntimeError):
@@ -71,9 +73,11 @@ def inference(name: str, timeout: float = INFERENCE_TIMEOUT_S):
         lock.release()
 
 
-def run_inference(name: str, fn, *args, timeout: float | None = None):
-    """Bound the caller's wait, keeping the model reserved until actual execution ends."""
-    deadline = time.monotonic() + (INFERENCE_TIMEOUT_S if timeout is None else timeout)
+def run_inference(name: str, fn, *args, timeout: float | None = None, wait_timeout: float | None = None):
+    """Bound the caller's wait, keeping the model reserved until actual execution ends. With wait_timeout, waiting
+    for the reservation has its own limit and `timeout` starts once it is acquired."""
+    limit = INFERENCE_TIMEOUT_S if timeout is None else timeout
+    deadline = time.monotonic() + limit
     reservation = ExitStack()
     result = Future()
 
@@ -87,7 +91,10 @@ def run_inference(name: str, fn, *args, timeout: float | None = None):
             result.set_exception(exc)
         else:
             result.set_result(value)
-    reservation.enter_context(inference(name, timeout=max(0, deadline - time.monotonic())))
+    reservation.enter_context(inference(
+        name, timeout=max(0, deadline - time.monotonic()) if wait_timeout is None else wait_timeout))
+    if wait_timeout is not None:
+        deadline = time.monotonic() + limit
     try:
         threading.Thread(target=run, name="karma-inference", daemon=True).start()
     except BaseException:
@@ -138,11 +145,11 @@ def read_region(png: bytes, box: tuple[float, float, float, float], model_name: 
     crop = img.crop((int(x * W), int(y * H), int((x + w) * W), int((y + h) * H)))
     if crop.width < 8 or crop.height < 8:
         raise ValueError("region too small to read")
-    def read_crop():
-        model = _model(model_name)
-        return model, model.read(np.asarray(crop)[:, :, ::-1].copy())
-
-    m, readings = run_inference(model_name, read_crop)
+    m = _models.get(model_name)
+    if m is None:                                  # a first load must not use up the read limit
+        m = run_inference(model_name, _model, model_name, wait_timeout=INFERENCE_TIMEOUT_S, timeout=LOAD_TIMEOUT_S)
+    readings = run_inference(model_name, m.read, np.asarray(crop)[:, :, ::-1].copy(),
+                             wait_timeout=INFERENCE_TIMEOUT_S, timeout=READ_TIMEOUT_S)
     conf = (sum(r.confidence for r in readings) / len(readings)) if readings else None
     if maths:
         from karma.scoring.latex import try_linear

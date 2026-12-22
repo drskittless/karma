@@ -13,7 +13,8 @@ Not run: the page-layout detector (M07). It was trained on DocLayNet printed doc
 been validated on answer booklets, so its boxes would be unverified; this is reported in each document's message.
 
 Every reading is a raw, unconfirmed machine reading. Nothing here produces a mark. If the model is unavailable the
-page is stored with text_source 'none' and the examiner transcribes manually.
+page is stored with text_source 'none' and the examiner transcribes manually. A busy or timed-out model is temporary:
+pages still needing OCR are not stored, the document is 'failed', and processing it again reads them.
 
 Jobs are durable: status lives in the `documents` table, pages are committed one by one, and on restart any
 document left 'processing' is queued again and resumes at the first unprocessed page.
@@ -302,7 +303,12 @@ def process_document(Sessions, settings, doc_pk: int) -> None:
                 s.commit()
             done = {(p.page_no, p.revision) for p in s.scalars(
                 select(DocumentPage).where(DocumentPage.document_id == d.id)).all()}
-            model, model_err = _model(settings)
+            temporary = None                                   # busy / timed out: leave OCR pages for a later run
+            try:
+                model, model_err = _model(settings)
+            except (reading.ReadingBusy, reading.ReadingTimedOut) as ex:
+                model, model_err, temporary = None, "", ex
+            skipped = False
             undecided = []                                     # booklet pages too sparse to choose an angle
             counts = Counter()
             for page_no, rev, sha in todo:
@@ -315,6 +321,9 @@ def process_document(Sessions, settings, doc_pk: int) -> None:
                 if len(layer.strip()) >= MIN_TEXT_LAYER_CHARS:
                     row.text_source, row.text, row.rotation_basis = "pdf_text", layer, "pdf"
                     counts["pdf_text"] += 1
+                elif temporary:
+                    skipped = True
+                    continue
                 elif model is not None and not model_err:
                     png, _ = storage.read(s, sha)
                     img = _decode(png)
@@ -331,6 +340,9 @@ def process_document(Sessions, settings, doc_pk: int) -> None:
                             row.lines = _lines(r, img.shape[1], img.shape[0])
                             row.text = _text(r)
                             row.text_source, row.rotation_basis = f"model:{model.name}", "as scanned"
+                    except (reading.ReadingBusy, reading.ReadingTimedOut) as ex:
+                        temporary, skipped = ex, True
+                        continue
                     except reading.ReadingUnavailable as ex:
                         model_err = str(ex)
                         counts["none"] += 1
@@ -346,6 +358,8 @@ def process_document(Sessions, settings, doc_pk: int) -> None:
                 d.pages_done = len(done) + 1
                 done.add((page_no, rev))
                 s.commit()
+            if skipped:
+                raise temporary                                 # 'failed', so the missing pages can be re-run
             if undecided:                                       # majority angle of the decided pages
                 angles = Counter(p.rotation for p in s.scalars(select(DocumentPage).where(
                     DocumentPage.document_id == d.id, DocumentPage.rotation_basis.like("best%"))).all())
@@ -449,11 +463,11 @@ def _maths_pending(row: DocumentPage) -> bool:
 def _read_maths_crops(model, key, img, boxes, name):
     from karma.scoring.latex import try_linear
 
-    readings, failures, unavailable = [], [], False
+    readings, failures, unavailable = [], [], None              # unavailable: the ReadingUnavailable that stopped us
     try:
         readings = reading.run_inference(key, model.read_lines, img, boxes, timeout=JOB_WAIT_S)
     except reading.ReadingUnavailable as ex:
-        return [], [{"error": _maths_error(ex)}], True
+        return [], [{"error": _maths_error(ex)}], ex
     except Exception as ex:
         if len(boxes) == 1:
             failures.append({"box_px": boxes[0], "error": _maths_error(ex)})
@@ -464,7 +478,7 @@ def _read_maths_crops(model, key, img, boxes, name):
                 except Exception as crop_ex:
                     failures.append({"box_px": box, "error": _maths_error(crop_ex)})
                     if isinstance(crop_ex, reading.ReadingUnavailable):
-                        unavailable = True
+                        unavailable = crop_ex
                         break
 
     h, w = img.shape[:2]
@@ -487,7 +501,8 @@ def _maths_error(ex: Exception) -> str:
 
 
 def _maths_pass(s: Session, settings, d: Document, keys: list[tuple[int, int]]) -> str:
-    """Persist each page attempt before inference and keep usable readings from a partial failure."""
+    """Persist each page attempt before inference and keep usable readings from a partial failure. A busy or missing
+    model gives the attempt back; a page cut short stays pending until its last attempt."""
     from karma_ml.hwr.recognizers import _merge_lines, _union
     from karma_web import autoscore
     from karma_web.state import WRITE_LOCK, audited, load
@@ -503,7 +518,7 @@ def _maths_pass(s: Session, settings, d: Document, keys: list[tuple[int, int]]) 
     todo = [r for r in rows if _maths_pending(r)]
     if not todo:
         return _maths_note(rows, "")
-    t0, done, err, unavailable = time.perf_counter(), 0, "", False
+    t0, done, err, unavailable = time.perf_counter(), 0, "", None
     key = name = settings.maths_model
     model = None
     sc = autoscore.active_scheme(s, st.exam.id)
@@ -543,7 +558,7 @@ def _maths_pass(s: Session, settings, d: Document, keys: list[tuple[int, int]]) 
             out, failures, unavailable = _read_maths_crops(model, key, img, merged, name)
         except Exception as ex:
             out, failures = [], [{"error": _maths_error(ex)}]
-            unavailable = isinstance(ex, reading.ReadingUnavailable)
+            unavailable = ex if isinstance(ex, reading.ReadingUnavailable) else None
         with audited(s) as log:
             s.refresh(row)
             if ((row.view_sha, row.maths_attempts) != (sha, attempt)
@@ -553,7 +568,11 @@ def _maths_pass(s: Session, settings, d: Document, keys: list[tuple[int, int]]) 
                 err = failures[0]["error"]
                 log.append("system", "maths_reading_failed", doc_id=d.doc_id, booklet_id=b.booklet_id, model=name,
                            page_no=page[0], revision=page[1], attempt=attempt, error=err, failures=failures)
-            if out or not failures:
+            refund = unavailable is not None and not isinstance(unavailable, reading.ReadingTimedOut)
+            if refund:
+                row.maths_attempts -= 1
+            last = not refund and attempt >= MATHS_MAX_ATTEMPTS
+            if not failures or out and (unavailable is None or last):
                 row.maths_lines, row.maths_attempts = out, 0
                 done += 1
             d.message = f"maths reading: page {i} of {len(todo)}"
@@ -586,6 +605,8 @@ def _model(settings):
         return None, "machine reading is switched off"
     try:
         return reading.run_inference(settings.hwr_model, reading._model, settings.hwr_model, timeout=JOB_WAIT_S), ""
+    except (reading.ReadingBusy, reading.ReadingTimedOut):
+        raise                                                   # temporary: the caller must not store pages unread
     except reading.ReadingUnavailable as e:
         return None, str(e)
 
