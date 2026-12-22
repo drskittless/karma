@@ -207,7 +207,9 @@ class MathsMarker:
                               timings)
         why = "confidence below threshold" if all(s is _EV for s in status.values()) else "a step is not evidenced"
         total = sum((a.awarded for a in awards), Fraction(0))
-        if self.suggest and total > 0 and _REF not in status.values():      # a part-read answer gets no suggestion
+        # A step counts as missing only when every line could be read; otherwise it may be in the unread part.
+        all_read = all(_parses(t.removeprefix("=")) and c >= self.threshold for t, c, *_ in lines)
+        if self.suggest and total > 0 and _REF not in status.values() and (_NOT not in status.values() or all_read):
             return MarkResult(req.question_id, "teacher", total, req.max_marks, conf, tuple(awards),
                               why + ": the teacher marks", model, MODEL_VERSION, self.threshold, timings)
         zero = tuple(StepAward(a.step_id, Fraction(0), a.evidence, a.confidence, a.box) for a in awards)

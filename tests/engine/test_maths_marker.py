@@ -358,3 +358,9 @@ def test_long_later_lines_are_shown_quickly():
     t0 = time.perf_counter()
     assert run(request(steps, 11, answer_text="x = 2\nq=1" + " " * 19900 + "z")).route == "teacher"
     assert time.perf_counter() - t0 < 3
+
+
+@pytest.mark.parametrize("unread", [line("garbled 7"), line("y = 7 inches"), line("", conf=0.0), line("y = 1", conf=0.2)])
+def test_no_suggestion_when_a_missing_step_may_be_in_an_unread_line(unread):
+    reader = FakeReader([unread, line("x = 2")])
+    assert run(request(TWO, 2, answer_text=None, answer_image=b"i"), reader, suggest=True).marks is None
