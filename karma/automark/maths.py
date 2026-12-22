@@ -12,7 +12,7 @@ from karma.scoring import maths
 from karma.scoring.latex import try_linear
 
 from .confidence import DEFAULT_THRESHOLD, clamp01, line_confidence, question_confidence
-from .labels import split_label, step_labels
+from .labels import Label, read_label, step_labels
 from .protocols import AnswerReader
 
 MODEL = "karma-maths-marker"
@@ -221,14 +221,16 @@ class MathsMarker:
                      for (body, *_), (_, c, b, raw, tex) in zip(split, lines)]
         labels, names = [], step_labels(req)
         for n, (_, c, b, raw, tex) in enumerate(lines):
-            text, label, named = split_label(raw, names)
-            unclear = not text or any(ch.isnumeric() for ch in text)    # `Area = l × b` is only working
-            text = _split_unit(text)[0] if text and with_units else text
+            label = read_label(raw, tex, names, labels[-1] if labels else Label())
+            text = _split_unit(label.line)[0] if with_units else label.line
             text = try_linear(text) if tex else text.strip()
-            stated = bool(text) and _solution(text) is not None         # `Area = 100` is read as `A = 100`
-            labels.append((label, named, stated, unclear and not stated))
-            if stated:
+            if text and _solution(text) is not None:                    # `Area = 100` is read as `A = 100`
                 lines[n] = (text, c, b, raw, tex)
+            else:
+                label = label._replace(line="")
+                if label.steps and not label.unclear:                   # a heading, or a formula such as `SI = PRT/100`
+                    lines[n] = ("", c, b, raw, tex)
+            labels.append(label)
         t1 = time.perf_counter()
         model = f"{MODEL}+{source}" if source else MODEL
         ms = lambda a, b: int((b - a) * 1000)
@@ -293,13 +295,13 @@ class MathsMarker:
             return unit == wanted[value][1] or (unit is None and value in one_unit)
 
         def about(i, s):                    # `Amount = 1200` says nothing about the interest, whatever its value
-            return not labels[i][2] or s.id in labels[i][1]
+            return not labels[i].line or s.id in labels[i].steps
 
         shown = [f"{t} {u}" if u else t for (t, *_), u in zip(lines, units)]
-        shown = [label + t[1:] if stated else t for (label, _, stated, _), t in zip(labels, shown)]
+        shown = [label.written + t[1:] if label.line else t for label, t in zip(labels, shown)]
         explained = [any(about(i, s) and fits(units[i], v) and number(i, v, "") is _EV for s in steps for v in s.accepted)
                      for i in range(len(lines))]
-        unexplained = [not explained[i] and (labels[i][2] or any(verdict(i, v, "") is _NOT for s in steps for v in s.accepted))
+        unexplained = [not explained[i] and (bool(labels[i].line) or any(verdict(i, v, "") is _NOT for s in steps for v in s.accepted))
                        for i in range(len(lines))]
         status, found = {}, {}
         for s in steps:
@@ -317,7 +319,7 @@ class MathsMarker:
                         theirs = theirs | _symbols(units[j])
                     if j > first:               # `120`, `h = 120`, `120 m`, `2x+1 = 11`: it may be the final answer
                         return with_units or bool(mine & theirs) or not theirs or _says_something(raw[j]) or lines[j][1] < self.threshold
-                    if s.id in labels[j][1]:    # `Area = 90`, then `100`
+                    if s.id in labels[j].steps:     # `Area = 90`, then `100`
                         return True
                     if units[j] and any(number(j, v, "") is _EV for v in s.accepted):       # `17.5 kg`, then `17.5`
                         return True
@@ -330,6 +332,8 @@ class MathsMarker:
                 def unknown(j):             # a later line nobody can check that may state another final answer
                     if j <= first or explained[j] or unexplained[j]:
                         return False
+                    if labels[j].steps and not labels[j].unclear and not any(ch.isnumeric() for ch in raw[j]):
+                        return False            # `Amount = P + SI` states no value
                     bare = _LABEL.sub("", raw[j].strip(), count=1)
                     unit = None
                     if with_units:
@@ -344,7 +348,8 @@ class MathsMarker:
 
                 clash = next((j for j in range(len(lines)) if unexplained[j] and conflicts(j)), None)
                 unsure = next((j for j in range(len(lines)) if unknown(j)), None)
-                vague = next((j for j in range(first) if s.id in labels[j][1] and labels[j][3]), None)    # `Area ≠ 100`
+                vague = next((j for j in range(first) if s.id in labels[j].steps and labels[j].unclear
+                              and not explained[j]), None)      # `Area ≠ 100`
                 if clash is not None:
                     status[s.id], found[s.id] = _REF, (f"{shown[clash]} disagrees with {shown[i]}", 0.0, None)
                 elif vague is not None:

@@ -95,10 +95,13 @@ def test_products_of_variables_are_not_words(description, answer):
 
 @pytest.mark.parametrize("descriptions, question, expected", [
     (["Area"], AREA_Q, {"area", "areaofrectangle", "areaoftherectangle"}),
-    (["Answer"], AREA_Q, {"area", "areaofrectangle", "areaoftherectangle"}),       # the only step is what is asked
-    (["Substitution", "Answer"], AREA_Q, {"substitution"}),
-    (["Answer"], "Find the area and perimeter of a square.", set()),
-    (["Answer"], "Find the area of a square. Find its perimeter.", set()),
+    (["Answer"], AREA_Q, {"answer"}),                                               # never guessed from the question
+    (["Area"], "Find the area of a square. Find its perimeter.", {"area"}),
+    (["Area"], "The area of a circle is 154. A square is inscribed in it. Find its area.", {"area"}),
+    (["Area of the shaded region"], AREA_Q, {"area", "areaofshadedregion", "areaoftheshadedregion"}),
+    (["Profit %"], "", set()), (["Profit per cent"], "", {"profitpercent"}), (["Area (cm^2)"], "", set()),
+    (["Amount"], "the total amount", {"amount", "totalamount"}), (["Amount"], "the amount of tax", {"amount"}),
+    (["Amount of tax"], "the total amount", {"amountoftax", "amountofthetax"}), (["lbh"], "", set()), (["Sum"], "", {"sum"}),
     (["Area and perimeter"], AREA_Q, set()), (["Not the area"], AREA_Q, set()),
     (["Semi-perimeter"], "Find the semi-perimeter.", {"semiperimeter"}),
     (["Curved surface area"], "", {"curvedsurfacearea", "CSA"}),
@@ -119,3 +122,61 @@ def test_long_labels_are_handled_quickly():
         t0 = time.perf_counter()
         assert mark(AREA, "Area = 100\n" + text).marks in (None, 1)
         assert time.perf_counter() - t0 < 3
+
+
+@pytest.mark.parametrize("description, value, question, answer", [
+    ("Profit %", "20", "", "Profit = 20"), ("Profit (%)", "20", "", "Profit = 20"), ("Profit per cent", "20", "", "Profit = 20"),
+    ("Answer", "20", "A pen is bought for Rs 50 and sold for Rs 60. Find the profit per cent.", "Profit = 20"),
+    ("Loss per cent", "20", "", "Loss = 20"), ("Discount %", "10", "", "Discount = 10"), ("Hypotenuse^2", "25", "", "Hypotenuse = 25"),
+    ("Side² = 25", "25", "", "Side = 25"), ("Length × breadth", "100", "", "Length = 100"), ("Speed × time", "120", "", "Speed = 120"),
+    ("Distance ÷ time", "60", "", "Distance = 60"), ("Perimeter ÷ 2", "20", "", "Perimeter = 20"),
+    ("Perimeter (semi)", "20", "", "Perimeter = 20"), ("Semi-perimeter", "20", "", "Perimeter = 20"),
+    ("Length – breadth", "5", "", "Length = 5"), ("Curved surface area", "20", "", "Total surface area = 20"),
+    ("Curved surface area", "20", "", "TSA = 20"), ("Increase in area", "20", "", "Area = 20"), ("Ratio of areas", "2", "", "Area = 2"),
+    ("New area", "20", "", "Area = 20"), ("Sum of squares", "50", "", "Sum = 50"), ("Square of side", "25", "", "Square = 25"), ("Final velocity", "20", "", "Velocity = 20"), ("Cost price", "20", "", "SP = 20"),
+    ("Probability", "5/8", "The probability of red is 3/8. What is the probability that the ball is blue?", "Probability of red = 5/8"),
+    ("Area", "98", "The area of a circle is 154 cm^2. A square is inscribed in it. Find its area.", "Area of circle = 98"),
+    ("Speed", "60", "The speed of the car is 50. Find the speed of the train.", "Speed of car = 60"),
+    ("Area", "121", "The area of a square is 100. Its side grows by 1. Find the new area.", "Area of square = 121"),
+    ("Answer", "6200", "Find the simple interest on 5000 at 8% for 3 years. How much does he pay back in all?", "SI = 6200"),
+    ("Answer", "40", "Find the area of a square of side 10 cm. Also determine its perimeter.", "Area = 40"),
+    ("Amount of tax", "180", "", "Total amount = 180"), ("Amount of tax", "180", "", "Amount = 180"),
+    ("Interest", "1298.56", "Ram borrows 5000 at 8% simple interest. Shyam borrows it at 8% interest compounded annually. "
+     "Find the interest Shyam pays.", "SI = 1298.56"),
+])
+def test_the_name_of_another_quantity_is_never_a_label(description, value, question, answer):
+    steps = [(description, (value,))]
+    assert mark(steps, answer, question or "Work it out.").marks is None
+    assert mark(steps, answer.replace(" ", ""), question or "Work it out.", latex=True).marks is None
+
+
+@pytest.mark.parametrize("before", ["90 = Area", "2 Area = 180", "Area = l*b\n= 90 cm^2", "Area\n= 90", "Area:\n90 cm^2", "Required area = 90", "So Area = 90",
+                                    "1. Area = 90", "Total area = 90", "Area is not 100", "∴ Area = 90", "Area = l*b = 90"])
+def test_another_value_before_the_answer_goes_to_the_teacher(before):
+    assert mark(AREA, before + "\nArea = 100 cm^2").marks is None
+
+
+@pytest.mark.parametrize("after", ["Area = l*b*120", "Area = 120", "Area\n120", "Area\n= 120", "Area = 120 x", "120 = Area"])
+def test_another_value_after_the_answer_goes_to_the_teacher(after):
+    assert mark(AREA, "Area = 100 cm^2\n" + after).marks is None
+    assert mark(AREA, "100 cm^2\n" + after).marks is None
+
+
+def test_other_ways_of_hiding_a_value():
+    for answer in ("Area ~= 100", "Area ~ = 100", "Area -= 100", "Area - = 100"):
+        assert mark(AREA, answer).marks is None
+    assert mark(AREA, "Area-=100", latex=True).marks is None
+    assert mark(INTEREST, "1200 = Amount\nSI = 1200\nAmount = 6200", BOTH_Q).marks is None
+    assert mark(INTEREST, "90 = S.I.\nSI = 1200\nAmount = 6200", BOTH_Q).marks is None
+    assert mark([("Radius²", ("49",)), ("Answer", ("7",))], "Radius = 49\nr = 7").marks is None
+
+
+@pytest.mark.parametrize("answer", ["SI = PRT/100\n= 5000*8*3/100\n= 1200\nAmount = P + SI\n= 5000 + 1200\n= 6200",
+                                    "SI = (P*R*T)/100\nSI = 5000*8*3/100 = 1200\nAmount = 5000 + 1200 = 6200",
+                                    "Simple interest = 1200\nTotal amount = 6200"])
+def test_ordinary_working_with_formulas_is_marked(answer):
+    assert mark(INTEREST, answer, BOTH_Q).marks == 2
+    assert mark(AREA, "Area = l × b\n= 12.5 × 8\n= 100 cm^2").marks == 1
+    latex = "SI=\\frac{P \\times R \\times T}{100}\n=\\frac{5000 \\times 8 \\times 3}{100}\n=1200\nAmount=P+SI\n=5000+1200=6200"
+    assert mark(INTEREST, latex, BOTH_Q, latex=True).marks == 2
+    assert mark(AREA, r"Area=l \times b" + "\nArea=12.5 \\times 8=100cm^{2}", latex=True).marks == 1

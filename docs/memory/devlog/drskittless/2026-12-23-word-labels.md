@@ -8,6 +8,7 @@
 - `Area = l × b = 12.5 × 8 = 100` on one line still goes to a teacher, as `A = l × b = ...` does.
 
 ## Gotchas
-- The scheme writer controls this: the step description must be the plain name (`Area`), not `Substitutes and simplifies`.
+- The scheme writer controls this: the step description must be the plain name (`Area`). `Profit %`, `Answer` and `Substitutes and simplifies` accept no quantity label.
+- The first version guessed names from longer descriptions and from the question. Review found it marked `Profit = 20` for a step called `Profit %`, so all guessing was removed.
 - TexTeller joins words (`Areaofrectangle`, `Simpleinterest`), so labels are compared without spaces.
 - The label becomes its first letter, so `Area = 90` and `A = 100` are seen as two values for one thing.
