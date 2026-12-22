@@ -50,9 +50,12 @@ def from_core(s: Scheme, meta: dict[str, dict] | None = None) -> dict:
                           for q in s.questions]}
 
 
-def load(row_doc: dict, author: str, status: str, reviewer: str | None, signer: str | None) -> Scheme:
+def load(row_doc: dict, author: str, status: str, reviewer: str | None, signer: str | None,
+         fingerprint: str | None = None) -> Scheme:
     """Rebuild a stored scheme through the core lifecycle, so review/sign rules are re-checked on every load."""
     s = to_core(row_doc, author)
+    if status == Status.SIGNED.value and s.fingerprint != fingerprint:
+        raise SchemeError("signed scheme fingerprint is missing or does not match its document")
     if status == Status.SIGNED.value and reviewer and reviewer == signer:
         s.activate(signer)                                   # single admin activation (D27)
         return s

@@ -14,7 +14,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Invariants
 - Discrepancies block release. Rescans supersede old pages and invalidate dependent marks.
-- Deferred release/rescan findings are in `docs/product/audit/A2_CORE_LOGIC_CORRECTNESS.md`; fix only under an owned Lane B issue.
+- Adding a page clears release. A manifest with a nonpositive expected page count blocks release.
 
 ## Test
 - `uv run --frozen python -m pytest -q tests/test_acceptance.py`

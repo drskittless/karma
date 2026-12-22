@@ -1,6 +1,7 @@
 """Results: totals, teacher sign-off, reports, publish/return, exam results export and statistics."""
 
 import io
+from fractions import Fraction
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
@@ -8,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from karma.domain import QuestionState
-from karma.export import export
+from karma.export import export, format_marks
 from karma.marking.totals import BookletResult, QuestionResult
 from karma_web import schemes_io
 from karma_web.db import Booklet, ExportRow
@@ -132,6 +133,10 @@ def exam_results(eid: int, u: Me, s: DB, format: str = "json"):
     need(u, "view_stats")
     e = exam_for(s, u, eid)
     rows = _results_rows(s, e)
+    for row in rows:
+        for key in ("total", "max_marks"):
+            if isinstance(row[key], Fraction):
+                row[key] = format_marks(row[key])
     if format == "json":
         return rows
     need(u, "export_results")

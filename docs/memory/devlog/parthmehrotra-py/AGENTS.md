@@ -4,7 +4,7 @@ Owner lane: Lane B
 Agent: scribe
 
 ## Owns
-- `README.md`, dated `YYYY-MM-DD.md` session notes.
+- `README.md`, dated `YYYY-MM-DD.md` session notes including `2026-12-22.md`.
 
 ## Public API
 - None; team memory for Lane B.

@@ -11,7 +11,7 @@ Agent: see `.claude/agents/` for canonical roles.
 ## Public API
 - `access`: `Role`, `PERMISSIONS`, `PermissionDenied`, `require`.
 - `audit`: `AuditLog`, `AuditEntry`, `GENESIS`. `domain`: `Manifest`, `PageRevision`, `QuestionState`.
-- `export`: `export`, `ExportBlocked`.
+- `export`: `export`, `ExportBlocked`, `format_marks`.
 - `paths`: `data_dir`, `app_dir`, `models_dir`, `llama_cpp_dir`.
 
 ## Depends on
@@ -23,6 +23,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - Exactly three roles: ADMIN, TEACHER, SCANNER. Scanners never see keys, schemes, marks or results; users see assigned exams only.
 - State changes are op-log commands replayed through these rules and audited in the hash chain. Totals are recomputed from step marks.
 - Rescans supersede old pages and invalidate dependent marks. Teacher signs off; only admins publish.
+- Export checks both release status and current reconciliation. Exported marks use whole-number strings for integers and two decimal places with exact half-even rounding for fractions.
 - Machine marks need calibrated confidence plus model/version/threshold/evidence and stay teacher-overridable. Student text is untrusted.
 - A rule change affecting replay needs architect review and a migration note.
 
