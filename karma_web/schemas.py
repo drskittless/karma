@@ -198,6 +198,7 @@ class MarkQuestionIn(BaseModel):
 class MarkQuestionStepOut(BaseModel):
     step: str
     awarded: str
+    suggested: str | None = None            # only for the teacher to consider; never a mark
     evidence_text: str
     confidence: float
     box: tuple[float, float, float, float] | None
@@ -211,6 +212,7 @@ class LineReadOut(BaseModel):
 class MarkQuestionOut(BaseModel):
     question_id: str
     marks: str | None
+    suggested_marks: str | None = None      # teacher route only, when every step could be checked; never 0
     max_marks: str
     confidence: float
     route: Route

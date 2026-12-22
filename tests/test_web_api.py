@@ -556,11 +556,12 @@ def test_mark_question_image_awards_and_service_failure(client):
     response = client.post(path, json=body, headers=headers)
     assert response.status_code == 200
     assert response.json() == {
-        "question_id": "Q1", "route": "auto", "marks": "1.50", "max_marks": "1.50", "confidence": .98,
-        "steps": [
-            {"step": "work", "awarded": "1", "evidence_text": "2 + 2", "confidence": .98,
+        "question_id": "Q1", "route": "auto", "marks": "1.50", "suggested_marks": None, "max_marks": "1.50",
+        "confidence": .98, "steps": [
+            {"step": "work", "awarded": "1", "suggested": None, "evidence_text": "2 + 2", "confidence": .98,
              "box": [0., 0., .5, .5]},
-            {"step": "answer", "awarded": "0.50", "evidence_text": "4", "confidence": .99, "box": None},
+            {"step": "answer", "awarded": "0.50", "suggested": None, "evidence_text": "4", "confidence": .99,
+             "box": None},
         ],
         "reason": "Both steps supported", "model": "fake", "model_version": "test", "threshold": .95,
         "timings": {"total": 7}, "lines_read": [], "provisional": True,

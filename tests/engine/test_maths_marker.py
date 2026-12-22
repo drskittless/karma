@@ -286,6 +286,34 @@ def test_a_large_costly_request_is_cut_off(monkeypatch):
     assert result.route == "teacher" and time.perf_counter() - t0 < 30       # hours without the limit
 
 
+TWO = [step("S1", accepted=("2",)), step("S2", accepted=("7",))]
+
+
+def test_suggests_the_evidenced_part_when_every_step_was_checked():
+    result = run(request(TWO, 2, answer_text="x = 2"), suggest=True)
+    assert (result.route, result.marks) == ("teacher", 1) and [a.awarded for a in result.steps] == [1, 0]
+
+
+def test_no_suggestion_from_the_wrong_unit():
+    area = [step("S1", accepted=("14 cm",)), step("S2", accepted=("616 cm^2",))]
+    assert run(request(area, 2, answer_text="r = 14 cm\nA = 616 cm"), suggest=True).marks is None
+    for unclear in ("r = 14 cm\n616", "r = 14\nA = 616 cm^2"):             # a missing unit is unclear, not a missing step
+        assert run(request(area, 2, answer_text=unclear), suggest=True).marks is None
+    assert run(request(area[1:], answer_text="616 cm"), suggest=True).marks is None
+
+
+def test_no_suggestion_by_default_or_of_zero_or_when_a_step_could_not_be_checked():
+    assert run(request(TWO, 2, answer_text="x = 2")).marks is None
+    assert run(request(answer_text="x = 3"), suggest=True).marks is None
+    assert run(request(TWO, 2, answer_text="x = 2\nx = 3"), suggest=True).marks is None        # contradiction
+    assert run(request(answer_text="x = 2", or_group="G"), suggest=True).marks is None
+
+
+def test_suggests_when_only_the_confidence_is_low():
+    result = run(request(answer_text="x = 2"), suggest=True, text_confidence=0.5)
+    assert (result.route, result.marks) == ("teacher", 1)
+
+
 AREA = [step(accepted=("616 cm^2",))]
 
 
@@ -401,3 +429,9 @@ def test_long_lines_are_split_quickly():
         t0 = time.perf_counter()
         assert run(request(steps, 11, answer_text="x = 2 cm\n" + tail)).route == "teacher"
         assert time.perf_counter() - t0 < 3, tail[:10]
+
+
+@pytest.mark.parametrize("unread", [line("garbled 7"), line("y = 7 inches"), line("", conf=0.0), line("y = 1", conf=0.2)])
+def test_no_suggestion_when_a_missing_step_may_be_in_an_unread_line(unread):
+    reader = FakeReader([unread, line("x = 2")])
+    assert run(request(TWO, 2, answer_text=None, answer_image=b"i"), reader, suggest=True).marks is None
