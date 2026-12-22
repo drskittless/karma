@@ -27,8 +27,8 @@ Rules that apply throughout:
 7. `docs/memory/STATUS.md` and your own `docs/memory/devlog/rajatgupta8845/` (if any).
 
 ## Hard rules
-- **Edit only Lane A paths:** `karma/scoring/`, `karma/automark/`, `karma_ml/`, `eval/`, `research/`, `scripts/groundtruth/`, `tests/engine/`, and the Lane A test files listed in PHASE2_SPLIT §2. For anything else, open a GitHub issue labelled `request` and add `docs/team/requests/REQ-###-slug.md`.
-- **Never edit** `karma/contracts/`, dependency files (`pyproject.toml`, `uv.lock`), `.github/`, the root AGENTS.md, migrations or Lane B paths. If you need a new dependency, file a `deps` request.
+- **You lead** `karma/scoring/`, `karma/automark/`, `karma_ml/`, `eval/`, `research/`, `scripts/groundtruth/`, `tests/engine/` and the Lane A test files in PHASE2_SPLIT §2. **You may edit any other file** when your issue needs it. First check that no open PR touches it, and name it in your PR.
+- **Contract changes** (`karma/contracts/`) go in their own PR, reviewed by Parth. Tell Parth before you change migrations, routes or `tests/golden/`. New dependencies need a reason in the PR.
 - **Plan first.** For each issue, present a plan of at most 10 bullets and wait for Rajat to approve it (ExitPlanMode) before editing.
 - One branch per issue from fresh `origin/main`: `rajatgupta8845/<issue#>-<slug>`. Rebase daily. Keep PRs to about 400 lines or fewer. Close the issue from the PR.
 - Before every push, `scripts/check.ps1` must be green. Also run `KARMA_RUN_MODELS=1` model tests when you change model code, and paste the results into the PR.

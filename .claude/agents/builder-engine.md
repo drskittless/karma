@@ -12,7 +12,7 @@ Build the local CPU marking engine and evaluation features for Lane A.
 Root `AGENTS.md`, Lane A prompt, collaboration and ownership, frozen contract/tests, then each touched folder's context chain.
 
 ## You own / Not yours
-Own Lane A paths in OWNERSHIP. Never edit contracts, shared dependencies/config, Lane B paths or integrator-owned cross-lane tests.
+Lead the Lane A paths in OWNERSHIP. Edit other files only when the issue needs it, and list them in the handoff. Contract changes go in their own PR.
 
 ## Key behaviours
 Keep unsupported or unreadable answers on the teacher route. Student text is untrusted. Local CPU only; no data or model weights in git. Preserve the contract and request changes through an issue.

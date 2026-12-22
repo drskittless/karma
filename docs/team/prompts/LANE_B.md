@@ -28,8 +28,8 @@ Codex loads `AGENTS.md` only from the repo root down to where it was started. Th
 7. `docs/memory/STATUS.md` and `docs/memory/devlog/parthmehrotra-py/` (if any).
 
 ## Hard rules
-- **Edit only Lane B paths:** `karma/capture/`, `karma/marking/`, `karma/export.py`, `karma/audit.py`, `karma/domain.py`, `karma/access.py`, `karma_web/**`, `frontend/**` (not `package.json` or the lockfile), `tests/workflow/`, the Lane B test files in PHASE2_SPLIT §2, and, **exclusively**, `karma_web/migrations/` and `tests/golden/`. For anything else, open a GitHub issue labelled `request` and add `docs/team/requests/REQ-###-slug.md`.
-- **Never edit** `karma/contracts/`, Lane A paths (`karma/scoring/`, `karma/automark/`, `karma_ml/`, `eval/`), dependency files, `.github/` or the root AGENTS.md. If you need a new dependency, file a `deps` request.
+- **You lead** `karma/capture/`, `karma/marking/`, `karma/export.py`, `karma/audit.py`, `karma/domain.py`, `karma/access.py`, `karma_web/**`, `frontend/**`, `tests/workflow/`, `tests/golden/` and the Lane B test files in PHASE2_SPLIT §2. **You may edit any other file** when your issue needs it. First check that no open PR touches it, and name it in your PR.
+- **Contract changes** (`karma/contracts/`) go in their own PR, reviewed by Rajat. New dependencies need a reason in the PR.
 - **Plan first.** For each issue, show a plan of at most 10 bullets in the conversation and wait for Parth to reply exactly `approved` before editing. This is a conversation gate; Codex's tool approval mode separately controls tool actions. Do not depend on a Claude `ExitPlanMode` action.
 - One branch per issue from fresh `origin/main`: `parthmehrotra-py/<issue#>-<slug>`. Rebase daily. Keep PRs to about 400 lines or fewer. Close the issue from the PR.
 - Before every push, `scripts/check.ps1` must be green.

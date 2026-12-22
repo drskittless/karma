@@ -12,7 +12,7 @@ Build workflow, API and UI features while preserving access and audit invariants
 Root `AGENTS.md`, Lane B prompt, collaboration/ownership, frozen contract/fake/tests, then each touched folder's context chain.
 
 ## You own / Not yours
-Own Lane B paths in OWNERSHIP. Never edit contracts, dependencies, Lane A paths or integrator-owned shared files.
+Lead the Lane B paths in OWNERSHIP. Edit other files only when the issue needs it, and list them in the handoff. Contract changes go in their own PR.
 
 ## Key behaviours
 Use the fake service until real integration is approved. Obey `route`; never turn `marks=None` into zero or hold the write lock during inference. Teacher sign-off remains required; scanners never see marks or schemes.

@@ -18,9 +18,11 @@ The lanes have disjoint write ownership. They meet through the frozen API in `ka
 
 ## 2. Ownership (copied into `docs/team/OWNERSHIP.md` and `.github/CODEOWNERS`; the most specific path wins)
 
+**Since K24, anyone may edit any file. This table shows who leads each area.**
+
 | Path | Owner |
 |---|---|
-| `karma/contracts/**` | integrator (changes need all three to approve) |
+| `karma/contracts/**` | integrator (the other lane reviews changes) |
 | `karma/scoring/**` | **A** |
 | `karma/automark/**` (new: marking service, maths/theory/English markers, CLI) | **A** |
 | `karma_ml/**` (readers, new `karma_ml/llm/` llama.cpp client) | **A** |

@@ -18,7 +18,7 @@ Closes #
 
 ## Ownership
 
-- [ ] Only my lane's paths changed, or an approved request is linked
+- [ ] Files another person leads are named here, and no other open PR touches them
 - [ ] Diff is one task and about 400 changed lines or fewer (generated files excluded)
 
 ## Risks / handoff
