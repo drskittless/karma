@@ -297,3 +297,28 @@ def test_no_suggestion_by_default_or_of_zero_or_when_a_step_could_not_be_checked
 def test_suggests_when_only_the_confidence_is_low():
     result = run(request(answer_text="x = 2"), suggest=True, text_confidence=0.5)
     assert (result.route, result.marks) == ("teacher", 1)
+
+
+AREA = [step(accepted=("616 cm^2",))]
+
+
+@pytest.mark.parametrize("answer", ["= 44 × 14\n= 616 cm^2", "616cm^2", r"\[=616 \mathrm{~cm}^{2}\]", r"\[= \frac{1232}{2} \text{ cm}^{2}\]"])
+def test_the_right_unit_is_marked(answer):
+    result = run(request(AREA, answer_text=answer))
+    assert result.route == "auto" and "u_" not in result.steps[0].evidence
+
+
+@pytest.mark.parametrize("answer", ["616", "616 cm", "616 m^2", "616 mm^2", "616 cm^3", "616 cm^2\n616 m^2", "616 cm^2\n617 cm^2",
+                                    r"\[=616 \mathrm{~m}^{2}\]"])
+def test_a_missing_or_wrong_unit_goes_to_the_teacher(answer):
+    assert run(request(AREA, answer_text=answer)).route == "teacher"
+
+
+def test_a_scheme_can_accept_the_value_with_or_without_its_unit():
+    either = [step(accepted=("17.5", "17.5 cm"))]
+    assert all(run(request(either, answer_text=t)).route == "auto" for t in ("17.5", "= 35/2\n= 17.5 cm"))
+    assert all(run(request(either, answer_text=t)).route == "teacher" for t in ("17.5 mm", "17.5\n17.5 kg", "17.5\n18 cm"))
+
+
+def test_unit_letters_inside_algebra_are_left_alone():
+    assert run(request([step(accepted=("c*m",), kind="maths_expr")], answer_text="c m")).route == "auto"
