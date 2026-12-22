@@ -59,6 +59,8 @@ describe("Try one question", () => {
     await open("teacher", { detail: "another answer is being marked; try again shortly" }, 503);
     await mark();
     expect(await screen.findByRole("alert")).toHaveTextContent("another answer is being marked");
+    await userEvent.type(screen.getByLabelText("Question"), "!");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
   it("shows student text as text, not as HTML", async () => {
     await open("teacher", { ...auto, lines_read: [{ text: "<img src=x>", confidence: 0.5 }, { text: "\\[=17.5m\\]", confidence: 0.9 }] });
@@ -74,6 +76,7 @@ describe("Try one question", () => {
   it("adds marks exactly and refuses anything else", () => {
     expect(totalMarks(["1", "0.5", "1/2"])).toBe("2");
     expect(totalMarks(["1/3", "1"])).toBe("4/3");
+    expect(totalMarks(Array(6).fill("1/999"))).toBe("2/333");
     for (const bad of ["", "0", "1/0", "1e9", "-1"]) expect(totalMarks([bad])).toBeNull();
   });
 });

@@ -26,6 +26,7 @@ const MAX_BYTES = 20 * 1024 * 1024;
 
 // Exact sum of "2", "0.5" and "1/2" as a fraction string; null when a mark is not written like that.
 export function totalMarks(values: string[]): string | null {
+  const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
   let n = 0, d = 1;
   for (const v of values) {
     const m = /^(\d{1,4})(?:\.(\d{1,2})|\/([1-9]\d{0,2}))?$/.exec(v.trim());
@@ -34,10 +35,10 @@ export function totalMarks(values: string[]): string | null {
     const num = m[3] ? Number(m[1]) : Number(m[1] + (m[2] ?? ""));
     if (num === 0) return null;
     [n, d] = [n * den + num * d, d * den];
+    const g = gcd(n, d);
+    [n, d] = [n / g, d / g];
   }
-  const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
-  const g = gcd(n, d);
-  return d === g ? String(n / g) : `${n / g}/${d / g}`;
+  return d === 1 ? String(n) : `${n}/${d}`;
 }
 
 function base64(file: File): Promise<string> {
@@ -69,7 +70,7 @@ export default function TryQuestionPage() {
   if (!can(user, "review_answers")) return <Notice tone="warn">Only teachers and administrators can use this page.</Notice>;
 
   // A result belongs to one question and one photo: any change clears it.
-  const change = (next: Form) => { setForm(next); setResult(null); };
+  const change = (next: Form) => { setForm(next); setResult(null); setError(null); };
   const setStep = (i: number, part: Partial<StepForm>) => change({ ...form, steps: form.steps.map((s, j) => (j === i ? { ...s, ...part } : s)) });
   const total = totalMarks(form.steps.map((s) => s.marks));
 
@@ -154,7 +155,7 @@ export default function TryQuestionPage() {
             </fieldset>
           </form>
         </Card>
-        <Card title="Result">{result ? <Result r={result} steps={form.steps} /> : <p className="text-sm text-slate-500">{busy ? "Working…" : "The result will appear here."}</p>}</Card>
+        <Card title="Result"><div aria-live="polite">{result ? <Result r={result} steps={form.steps} /> : <p className="text-sm text-slate-500">{busy ? "Working…" : "The result will appear here."}</p>}</div></Card>
       </div>
     </div>
   );
