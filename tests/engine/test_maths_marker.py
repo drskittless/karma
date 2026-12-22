@@ -370,6 +370,30 @@ def test_an_equation_before_an_answer_with_a_unit_needs_every_root_accepted():
     assert_teacher(run(request(five, answer_text="(x-5)(x-7) = 0\nx = 5 cm")))
 
 
+@pytest.mark.parametrize("accepted, answer", [
+    (("2h 30m",), "30h 2m"), (("2h 30m",), "5h 12m"), (("2h 30m",), r"\[30h\,2m\]"), (("2h 30 m",), "30h 2 m"),
+    (("5l 200g",), "200l 5g"), (("5m 30s",), "30m 5s"), (("12 m × 5 m",), "10 m × 6 m"), (("12 m x 5 m",), "10 m x 6 m"),
+    (("5 m (30 s)",), "30 m (5 s)"),
+    (("5 cm",), "12 = 3h\nh = 5 cm"), (("5 m",), "12 = 3h\nh = 5 m"), (("5 cm",), "\\[60 = 10h\\]\n\\[h = 5 \\mathrm{~cm}\\]"),
+    (("5 kg",), "20 = 2m\nm = 5 kg"), (("5 s",), "20 = 2s\ns = 5 s"), (("5 cm",), "45 = 5h^2\nh = 5 cm"),
+    (("5 m", "500 cm"), "5 m\n500"), (("5 m", "500 cm"), "h = 5 m\nh = 500"), (("5 m", "500 cm"), "5 m\nAns 500"),
+    (("2 h", "120 s"), "2 h\n120"),
+    (("0 cm", "0"), "0 L"), (("0 cm", "0"), r"\[0 (kg)\]"), (("0 cm", "0"), r"\[0 {kg}\]"), (("0 cm", "0"), r"\[0 ms\]"),
+    (("0 m", "0"), "0^2 h"), (("0 cm",), "0 cm\n0 L"), (("2m",), "\\[3km = 12\\]\n\\[x = 2m\\]"),
+])
+def test_more_unit_tricks_go_to_the_teacher(accepted, answer):
+    assert_teacher(run(request([step(accepted=accepted)], answer_text=answer)))
+
+
+def test_units_are_compared_step_by_step():
+    two = [step("S1", accepted=("5",)), step("S2", accepted=("616 cm^2",))]
+    assert_teacher(run(request(two, 2, answer_text="12 = 3m\nm = 5\nA = 616 cm^2")))
+    assert_teacher(run(request(two, 2, answer_text="5\nm/s\n616 cm^2")))
+    assert run(request(two, 2, answer_text="m = 5\nA = 616 cm^2")).route == "auto"
+    either = [step(accepted=("5 m", "500 cm"))]
+    assert all(run(request(either, answer_text=t)).route == "auto" for t in ("5 m", "h = 500 cm", "5 m\n500 cm"))
+
+
 def test_long_lines_are_split_quickly():
     import time
     steps = [step(accepted=("2 cm",))] + [step(f"T{n}", accepted=(str(n),)) for n in range(10, 20)]

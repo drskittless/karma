@@ -38,7 +38,8 @@ _WRAPPED = re.compile(rf"\\(?:mathrm|text|operatorname)\s*\{{[\s~]*({_NAME}{_POW
 _SCHEME_VALUE = re.compile(rf"\s*(-?\d+(?:\.\d+)?(?:/\d+)?)(?:\s*(?=[mck][mg])|\s+)({_NAME}{_POWER})\s*")
 _LAST_UNIT = re.compile(rf"(?<=[\d)}}]){_GAP}({_NAME}{_POWER})[\s.]*$")
 _INNER_UNIT = re.compile(rf"[\d)}}]{_GAP}(?:mm|cm|km|kg)|(?:(?<!\^)(?<!\^\{{)\d|\)){_GAP}[msgh](?![A-Za-z])")
-_MIXED_VALUE = re.compile(r"\d\s+[A-WYZa-wyz]\s+\d")          # a scheme value such as `5 m 30 s` or `2 h 30 m`
+# scheme values that would be multiplied out: `5 m 30 s`, `2h 30m`, `12 m × 5 m`, `5 m (30 s)`
+_MIXED_VALUE = re.compile(r"\d\s*[A-WYZa-wyz]\s+\d|\d\s*[msghlt]\s*[x×*·]\s*\d|\(\s*\d+\s*[msghlt]\s*\)")
 
 
 def _name(unit: str) -> str:
@@ -174,6 +175,8 @@ class MathsMarker:
                 return f"step {s.id} has no accepted value"
             if any(isinstance(v, str) and _MIXED_VALUE.search(v) for v in s.accepted):
                 return f"step {s.id} scheme value mixes units"
+            if any(unit and not Fraction(value) for value, unit in map(_scheme_value, s.accepted)):
+                return f"step {s.id} scheme value is zero with a unit"      # `0 L` would equal `0 cm`
             try:
                 for text in (*(_scheme_value(v)[0] for v in s.accepted), *([s.check_method] if s.check_method else [])):
                     maths.parse(text)
@@ -245,6 +248,8 @@ class MathsMarker:
         raw = [r for *_, r, _ in lines]
         wanted = {v: _scheme_value(v) for s in steps for v in s.accepted}
         with_units = any(unit for _, unit in wanted.values())
+        # `500` after `5 m` is no repeat when the step accepts `5 m` or `500 cm`
+        one_unit = {v for s in steps if len({wanted[v][1] for v in s.accepted} - {None}) < 2 for v in s.accepted}
         lines = [(t[1:].strip() if t.startswith("=") else t, c, b) for t, c, b, *_ in lines]   # "=118" continues the line above
         cache, deadline = {}, time.monotonic() + CHECK_SECONDS
 
@@ -265,11 +270,11 @@ class MathsMarker:
                 return found
             return _REF if units[i] is None else _NOT       # `616` for `616 cm^2` is unclear, `616 m^2` is wrong
 
-        def right(i, value):                # `44 × 14` is good working for `616 cm^2`, though it does not prove it
-            return number(i, value, "") is _EV and units[i] in (None, wanted[value][1])
+        def fits(unit, value):              # `44 × 14` is good working for `616 cm^2`, though it does not prove it
+            return unit == wanted[value][1] or (unit is None and value in one_unit)
 
         shown = [f"{t} {u}" if u else t for (t, *_), u in zip(lines, units)]
-        explained = [any(right(i, v) for s in steps for v in s.accepted) for i in range(len(lines))]
+        explained = [any(fits(units[i], v) and number(i, v, "") is _EV for s in steps for v in s.accepted) for i in range(len(lines))]
         unexplained = [not explained[i] and any(verdict(i, v, "") is _NOT for s in steps for v in s.accepted)
                        for i in range(len(lines))]
         status, found = {}, {}
@@ -284,6 +289,8 @@ class MathsMarker:
                 def conflicts(j):           # an unexplained line that disagrees with the evidencing line
                     in_time()
                     theirs = _symbols(lines[j][0])
+                    if units[j] and not re.match("[ckm][mg]", units[j]):    # the h of `12 = 3h` may be the unknown
+                        theirs = theirs | _symbols(units[j])
                     if j > first:               # `120`, `h = 120`, `120 m`, `2x+1 = 11`: it may be the final answer
                         return with_units or bool(mine & theirs) or not theirs or _says_something(raw[j]) or lines[j][1] < self.threshold
                     if units[j] and any(number(j, v, "") is _EV for v in s.accepted):       # `17.5 kg`, then `17.5`
@@ -301,9 +308,9 @@ class MathsMarker:
                     unit = None
                     if with_units:
                         bare, unit, _ = _split_unit(bare)
-                    for value, its_unit in set(wanted.values()):
+                    for value in wanted:
                         in_time()
-                        if unit in (None, its_unit) and _verify(bare, value, "") is _EV:
+                        if fits(unit, value) and _verify(bare, wanted[value][0], "") is _EV:
                             return False        # "answer 118" repeats the accepted value
                     if with_units and any(ch.isalnum() or ch == "%" for ch in raw[j]):
                         return True             # `kg` or `inches` alone may belong to the answer above
@@ -317,6 +324,11 @@ class MathsMarker:
                     status[s.id], found[s.id] = _REF, (f"cannot check the later line {raw[unsure].strip()}", 0.0, None)
                 else:
                     status[s.id], found[s.id] = _EV, (shown[i], conf, lines[i][2])
+                continue
+            bare = next((i for i in range(len(lines)) if units[i] is None for v in s.accepted
+                         if wanted[v][1] and number(i, v, s.check_method) is _EV), None)
+            if bare is not None:
+                status[s.id], found[s.id] = _REF, (f"{shown[bare]} has no unit", 0.0, None)
                 continue
             nots = [(lines[i][1], shown[i]) for i in range(len(lines)) if lines[i][0] for v in s.accepted
                     if verdict(i, v, s.check_method) is _NOT]
