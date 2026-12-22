@@ -12,10 +12,11 @@ from karma.scoring import maths
 from karma.scoring.latex import try_linear
 
 from .confidence import DEFAULT_THRESHOLD, clamp01, line_confidence, question_confidence
+from .labels import Label, letter_steps, read_label, step_labels
 from .protocols import AnswerReader
 
 MODEL = "karma-maths-marker"
-MODEL_VERSION = "maths-marker-3"
+MODEL_VERSION = "maths-marker-4"
 CHECK_SECONDS = 5.0                         # per answer: untrusted text must not keep the checker busy for hours
 _KINDS = ("maths_value", "maths_expr")
 _EV, _NOT, _REF = maths.Status.EVIDENCED, maths.Status.NOT_EVIDENCED, maths.Status.REFER
@@ -212,11 +213,25 @@ class MathsMarker:
             return self._teacher(req, reason)
         lines, source, reason = self._lines(req)
         units, mixed = [None] * len(lines), False
-        if any(_scheme_value(v)[1] for s in req.steps for v in s.accepted):
+        with_units = any(_scheme_value(v)[1] for s in req.steps for v in s.accepted)
+        if with_units:
             split = [_split_unit(raw) for *_, raw, _ in lines]
             units, mixed = [u for _, u, _ in split], any(m for *_, m in split)
             lines = [(try_linear(body) if tex else body.strip(), c, b, raw, tex)
                      for (body, *_), (_, c, b, raw, tex) in zip(split, lines)]
+        labels, names = [], step_labels(req)
+        for n, (_, c, b, raw, tex) in enumerate(lines):
+            label = read_label(raw, tex, names, labels[-1] if labels else Label())
+            text = _split_unit(label.line)[0] if with_units else label.line
+            text = try_linear(text) if tex else text.strip()
+            if text and _solution(text) is not None:                    # `Area = 100` is read as `A = 100`
+                lines[n] = (text, c, b, raw, tex)
+            else:
+                label = label._replace(line="")
+                if label.steps and not label.unclear:                   # a heading, or a formula such as `SI = PRT/100`
+                    lines[n] = ("", c, b, raw, tex)
+            labels.append(label)
+        letters = letter_steps([(t, raw) for t, _, _, raw, _ in lines], labels, names)
         t1 = time.perf_counter()
         model = f"{MODEL}+{source}" if source else MODEL
         ms = lambda a, b: int((b - a) * 1000)
@@ -227,7 +242,7 @@ class MathsMarker:
             return self._teacher(req, "several units on one line: the teacher marks", model,
                                  timings={"read": ms(t0, t1), "check": 0, "total": ms(t0, t1)})
         try:
-            awards, status = self._check(req, lines, units)
+            awards, status = self._check(req, lines, units, labels, letters)
         except _OutOfTime:
             t2 = time.perf_counter()
             return self._teacher(req, "too much to check in the time allowed", model,
@@ -249,7 +264,7 @@ class MathsMarker:
         zero = tuple(StepAward(a.step_id, Fraction(0), a.evidence, a.confidence, a.box) for a in awards)
         return self._teacher(req, why + ": the teacher marks", model, zero, conf, timings)
 
-    def _check(self, req: MarkRequest, lines, units):
+    def _check(self, req: MarkRequest, lines, units, labels, letters):
         """Per-step awards (full marks when evidenced; the caller zeroes them on a teacher route) and statuses."""
         steps = req.steps
         raw = [r for *_, r, _ in lines]
@@ -280,13 +295,22 @@ class MathsMarker:
         def fits(unit, value):              # `44 × 14` is good working for `616 cm^2`, though it does not prove it
             return unit == wanted[value][1] or (unit is None and value in one_unit)
 
+        def about(i, s):                    # `Amount = 1200` says nothing about the interest, whatever its value
+            named = labels[i].steps or letters[i]       # after `Interest = 1200`, `I` is the interest too
+            return not named or s.id in named
+
+        def proves(i, s):                   # a letter that stands for two labelled steps proves neither
+            return about(i, s) and len(letters[i]) < 2
+
         shown = [f"{t} {u}" if u else t for (t, *_), u in zip(lines, units)]
-        explained = [any(fits(units[i], v) and number(i, v, "") is _EV for s in steps for v in s.accepted) for i in range(len(lines))]
-        unexplained = [not explained[i] and any(verdict(i, v, "") is _NOT for s in steps for v in s.accepted)
+        shown = [label.written + t[1:] if label.line else t for label, t in zip(labels, shown)]
+        explained = [any(about(i, s) and fits(units[i], v) and number(i, v, "") is _EV for s in steps for v in s.accepted)
+                     for i in range(len(lines))]
+        unexplained = [not explained[i] and (bool(labels[i].line) or any(verdict(i, v, "") is _NOT for s in steps for v in s.accepted))
                        for i in range(len(lines))]
         status, found = {}, {}
         for s in steps:
-            hits = [(lines[i][1], i, v) for i in range(len(lines)) if lines[i][0] for v in s.accepted
+            hits = [(lines[i][1], i, v) for i in range(len(lines)) if lines[i][0] and proves(i, s) for v in s.accepted
                     if verdict(i, v, s.check_method) is _EV]
             if hits:
                 conf, i, v = max(hits, key=lambda h: (h[0], -h[1]))
@@ -299,7 +323,13 @@ class MathsMarker:
                     if units[j] and not re.match("[ckm][mg]", units[j]):    # the h of `12 = 3h` may be the unknown
                         theirs = theirs | _symbols(units[j])
                     if j > first:               # `120`, `h = 120`, `120 m`, `2x+1 = 11`: it may be the final answer
-                        return with_units or bool(mine & theirs) or not theirs or _says_something(raw[j]) or lines[j][1] < self.threshold
+                        return with_units or bool(mine & theirs) or not theirs or s.id in letters[j] or _says_something(raw[j]) or lines[j][1] < self.threshold
+                    if s.id in labels[j].steps:     # `Area = 90`, then `100`
+                        return True
+                    if s.id in letters[j] and (any(str(x).isupper() for x in theirs)    # `a = 10` may be a side of the area
+                                               or any(_verify(side, wanted[v][0], "") is _EV for side in lines[j][0].split("=")
+                                                      for o in steps if o is not s for v in o.accepted)):
+                        return True
                     if units[j] and any(number(j, v, "") is _EV for v in s.accepted):       # `17.5 kg`, then `17.5`
                         return True
                     if not mine & theirs:
@@ -311,6 +341,8 @@ class MathsMarker:
                 def unknown(j):             # a later line nobody can check that may state another final answer
                     if j <= first or explained[j] or unexplained[j]:
                         return False
+                    if labels[j].steps and s.id not in labels[j].steps and not labels[j].unclear:
+                        return False            # `Amount = P + SI` says nothing about the interest
                     bare = _LABEL.sub("", raw[j].strip(), count=1)
                     unit = None
                     if with_units:
@@ -325,19 +357,23 @@ class MathsMarker:
 
                 clash = next((j for j in range(len(lines)) if unexplained[j] and conflicts(j)), None)
                 unsure = next((j for j in range(len(lines)) if unknown(j)), None)
+                vague = next((j for j in range(first) if s.id in labels[j].steps and labels[j].unclear
+                              and not explained[j]), None)      # `Area ≠ 100`
                 if clash is not None:
                     status[s.id], found[s.id] = _REF, (f"{shown[clash]} disagrees with {shown[i]}", 0.0, None)
+                elif vague is not None:
+                    status[s.id], found[s.id] = _REF, (f"cannot check the line {raw[vague].strip()}", 0.0, None)
                 elif unsure is not None:
                     status[s.id], found[s.id] = _REF, (f"cannot check the later line {raw[unsure].strip()}", 0.0, None)
                 else:
                     status[s.id], found[s.id] = _EV, (shown[i], conf, lines[i][2])
                 continue
-            bare = next((i for i in range(len(lines)) if units[i] is None for v in s.accepted
+            bare = next((i for i in range(len(lines)) if units[i] is None and about(i, s) for v in s.accepted
                          if wanted[v][1] and number(i, v, s.check_method) is _EV), None)
             if bare is not None:
                 status[s.id], found[s.id] = _REF, (f"{shown[bare]} has no unit", 0.0, None)
                 continue
-            nots = [(lines[i][1], shown[i]) for i in range(len(lines)) if lines[i][0] for v in s.accepted
+            nots = [(lines[i][1], shown[i]) for i in range(len(lines)) if lines[i][0] and about(i, s) for v in s.accepted
                     if verdict(i, v, s.check_method) is _NOT]
             if nots:
                 conf, text = max(nots)

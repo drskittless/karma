@@ -4,13 +4,14 @@ Owner: Lane A (rajatgupta8845).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- `__init__.py`, `protocols.py`, `choice.py`, `confidence.py`, `maths.py`, `service.py`, `prompt.py` (prose prompt, schema, sanitising), `spans.py` (quote verification), `prose.py` (theory and English markers)
+- `__init__.py`, `protocols.py`, `choice.py`, `confidence.py`, `labels.py` (word labels before `=`), `maths.py`, `service.py`, `prompt.py` (prose prompt, schema, sanitising), `spans.py` (quote verification), `prose.py` (theory and English markers)
 
 ## Public API
 - `protocols`: `LineReading`, `AnswerReader`, `ReaderUnavailable`, `LLMClient`.
 - `confidence`: `DEFAULT_THRESHOLD`, `MIN_TOKEN_WEIGHT`, `line_confidence`, `question_confidence`.
 - `choice`: `ChoiceMarker` (a `MarkingService` for one `mcq` step), `split_line`, `CHOICE_THRESHOLD`. `accepted` is the option letter, then optionally the option's value.
 - `service`: `QuestionMarker(maths, choice)`, which picks the marker by step kind.
+- `labels`: `step_labels`, `read_label`, `letter_steps`, `Label`, `MAX_LABEL`.
 - `maths`: `MathsMarker` (a `MarkingService`; `suggest=True` returns a teacher-routed total when every step was checked), `MODEL`, `MODEL_VERSION`.
 - `prompt`: `PROMPT_VERSION`, the `MAX_*_CHARS` caps, `PromptError`, `PromptTooLong`, `INSTRUCTION_PATTERN`, `sanitise`, `label_map`, `decision_schema`, `build_prompt`, `prompt_fits`, `addressed_to_marker`, `has_control_tokens`.
 - `spans`: `SpanMatch`, `normalise`, `verify_quote`, `keyword_overlap`, `scheme_word_share`.
@@ -24,6 +25,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - With `suggest=True` only, a teacher-routed result may carry a total above 0 as advice, when no step was referred and any missing step could not be hiding in an unread line. Callers must never record it as a mark.
 - Otherwise everything else routes to the teacher with `marks=None` and zero awards, never a machine 0: OR groups, non-maths or uncheckable schemes (checked before any reader call), an unavailable or missing reader, unreadable, unsupported or low-confidence lines.
 - Units are read only when a scheme value ends in one (`616 cm^2`, `17.5 m`; also `s`, `g`, `h`, `kg`, `m/s`, `km/h`). The unit is split off and compared by name, never multiplied. A missing, wrong or second unit goes to the teacher, and so does a scheme value with several units (`5 m 30 cm`). Leave a space before a one-letter unit: `17.5m` is read as algebra. List both `616` and `616 cm^2` to accept either. Never list a dimensions answer (`12 cm × 5 cm`) as one value. Other units (litres, inches, degrees) on a line before the answer are not noticed.
+- A word before `=` is a label only when the step's scheme description is a plain name (`Area`, `Area of the rectangle`) and the word is that name or its standard short form in capitals (`SI`, `HCF`). Nothing is guessed: `Profit %` accepts no label, and neither does `Answer`, except the word `Answer` itself. A label counts only for its own step. Any other word stays unreadable. An earlier line that mentions the step's name with another value, or that cannot be checked, refers the step. A word formula that states no value (`Area = l × b`, `Volume = πr²h`) is skipped. A line under a label belongs to that label. Once a label is used, its letter belongs to the same step on every line: after `Interest = 1200`, `I = 6200` is a second value for the interest, not the amount. A letter two labelled steps share earns neither.
 - Checking one answer stops after `CHECK_SECONDS` and the whole question goes to the teacher, so a huge answer cannot block the checker.
 - Student text and reader output are untrusted and never evaluated; any checker failure becomes REFER.
 - A line that shares a variable with the evidencing line but evidences no step's value is a contradiction and refers the step, unless it comes before the solution, the solution satisfies it and every real solution it has is an accepted value (`2x = 10`, then `x = 5`; not `(x-5)(x-7) = 0`, then `x = 5`).
