@@ -4,11 +4,12 @@ Owner: Lane A (rajatgupta8845).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- `__init__.py`, `protocols.py`, `confidence.py`, `maths.py`, `prompt.py` (prose prompt, schema, sanitising), `spans.py` (quote verification), `prose.py` (theory and English markers)
+- `__init__.py`, `protocols.py`, `choice.py`, `confidence.py`, `maths.py`, `prompt.py` (prose prompt, schema, sanitising), `spans.py` (quote verification), `prose.py` (theory and English markers)
 
 ## Public API
 - `protocols`: `LineReading`, `AnswerReader`, `ReaderUnavailable`, `LLMClient`.
 - `confidence`: `DEFAULT_THRESHOLD`, `MIN_TOKEN_WEIGHT`, `line_confidence`, `question_confidence`.
+- `choice`: `ChoiceMarker` (a `MarkingService` for one `mcq` step), `split_line`, `CHOICE_THRESHOLD`. `accepted` is the option letter, then optionally the option's value.
 - `maths`: `MathsMarker` (a `MarkingService`), `MODEL`, `MODEL_VERSION`.
 - `prompt`: `PROMPT_VERSION`, the `MAX_*_CHARS` caps, `PromptError`, `PromptTooLong`, `INSTRUCTION_PATTERN`, `sanitise`, `label_map`, `decision_schema`, `build_prompt`, `prompt_fits`, `addressed_to_marker`, `has_control_tokens`.
 - `spans`: `SpanMatch`, `normalise`, `verify_quote`, `keyword_overlap`, `scheme_word_share`.
@@ -20,10 +21,14 @@ Agent: see `.claude/agents/` for canonical roles.
 ## Invariants
 - Auto only when every step is evidenced, nothing contradicts it and the question confidence reaches the threshold; then marks equal the full step marks.
 - Everything else routes to the teacher with `marks=None` and zero awards, never a machine 0: OR groups, non-maths or uncheckable schemes (checked before any reader call), an unavailable or missing reader, unreadable, unsupported or low-confidence lines.
+- Units are read only when a scheme value ends in one (`616 cm^2`, `17.5 m`; also `s`, `g`, `h`, `kg`, `m/s`, `km/h`). The unit is split off and compared by name, never multiplied. A missing, wrong or second unit goes to the teacher, and so does a scheme value with several units (`5 m 30 cm`). Leave a space before a one-letter unit: `17.5m` is read as algebra. List both `616` and `616 cm^2` to accept either. Never list a dimensions answer (`12 cm × 5 cm`) as one value. Other units (litres, inches, degrees) on a line before the answer are not noticed.
+- Checking one answer stops after `CHECK_SECONDS` and the whole question goes to the teacher, so a huge answer cannot block the checker.
 - Student text and reader output are untrusted and never evaluated; any checker failure becomes REFER.
-- A line that shares a variable with the evidencing line but evidences no step's value is a contradiction and refers the step.
-- A later line that no step explains and whose final value is a number states a different final value and refers the step.
+- A line that shares a variable with the evidencing line but evidences no step's value is a contradiction and refers the step, unless it comes before the solution, the solution satisfies it and every real solution it has is an accepted value (`2x = 10`, then `x = 5`; not `(x-5)(x-7) = 0`, then `x = 5`).
+- After the evidencing line, a line that no step explains and that may state a value refers the step, whether or not it can be checked (`120`, `120 cm`, `Ans = 120`, `2x+1 = 11`). Numbers written as words are not noticed. So does an uncheckable later line read below the threshold.
 - `confidence.py` constants are provisional (they match `karma_web/config.py` gates 0.99 and 0.90); A-5's `eval/thresholds.json` replaces them.
+- Choice: full marks only for one clear, correct letter. All other writing must be a question number before the letter or a value the scheme lists; a missing, unclear, conflicting or wrong letter goes to the teacher.
+- `CHOICE_THRESHOLD` (0.60) is provisional and separate from the maths threshold: correct letters read by PP-OCRv5 score about 0.56 to 0.92.
 - Prose prompts (A-4a):
   - Schema and prompt never contain marks. The schema enum is the point labels `P1..Pn` (`label_map` maps back to step ids); raw ids never reach the prompt. A-4b must re-check that each label appears exactly once (`uniqueItems` is unreliable in llama.cpp grammars).
   - Question, scheme and answer go through `sanitise` (special tokens, role markers, invisible characters removed; every remaining `<` and `>` made full-width). The answer sits last inside hash-derived tags. `build_prompt` fails closed (`PromptError`) unless the structure is exactly as built, and never truncates (`PromptTooLong`).
