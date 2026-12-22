@@ -65,8 +65,15 @@ def _box(box):
 
 
 class ProseMarker:
+    """Marks theory and English answers point by point; the model can only lower automation.
+
+    allow_partial is off by default: a missed point made in other words has keyword overlap 0, so its not_met
+    confidence would be 1.0 and no threshold could stop the deduction. With it off, any missed point sends the
+    whole answer to the teacher. Turn it on only after the thresholds are calibrated.
+    """
+
     def __init__(self, reader: AnswerReader | None = None, llm: LLMClient | None = None, *, subject: str,
-                 threshold: float = DEFAULT_THRESHOLD, text_confidence: float = 1.0, allow_partial: bool = True,
+                 threshold: float = DEFAULT_THRESHOLD, text_confidence: float = 1.0, allow_partial: bool = False,
                  max_steps: int = 12, ctx_size: int = 4096) -> None:
         if not 0.0 <= threshold <= 1.0 or not 0.0 <= text_confidence <= 1.0:
             raise ValueError("threshold and text_confidence must be between 0 and 1")
