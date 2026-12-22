@@ -168,3 +168,35 @@ def read_label(text: str, latex: bool, labels: dict[str, set[str]], above: Label
             return Label(steps, unclear=True)                   # `Area ≠ 100`
     steps = frozenset(s for s, names in labels.items() if digits and _mentions(text[:400], names))
     return Label(steps, unclear=bool(steps))                    # `90 = Area`, `Total area = 90`
+
+
+def _letter(text: str, raw: str) -> str:
+    """The one letter a line gives a value to: `I` in `I = 6200`, `6200 = I` or `2I = 12400`; empty when there is none."""
+    for line in (text, raw):
+        start = 0
+        while m := _PREFIX.match(line, start, start + 40):
+            start = m.end()
+        if m := re.match(r"([A-Za-z])\s*=", line[start:start + 40]) or re.search(r"=\s*([A-Za-z])[\s$.]{0,9}(?:\\\])?$", line[-20:]):
+            return m[1]
+    found = set(re.findall("[A-Za-z]", text[:400]))
+    return found.pop() if len(found) == 1 else ""
+
+
+def letter_steps(lines: list[tuple[str, str]], found: list[Label], labels: dict[str, set[str]]) -> list[frozenset]:
+    """For each (text, raw) line without a label, the labelled steps its letter stands for; empty when it is free.
+
+    After `Interest = 1200`, `I = 6200` is a second value for the interest and never the amount, whichever comes first.
+    """
+    letters = {step: {n[0].upper() for n in labels[step]} | {w[0].upper() for w in ("interest", "amount", "area")
+                                                             if any(w in n for n in labels[step])}
+               for step in frozenset().union(*(f.steps for f in found))}
+    out: list[frozenset] = []
+    for (text, raw), label in zip(lines, found):
+        if label.steps:
+            out.append(frozenset())
+        elif raw.lstrip("\\[$ ").startswith("="):               # `= 6200` under `I = P + Q`
+            out.append(out[-1] if out else frozenset())
+        else:
+            letter = _letter(text, raw).upper()
+            out.append(frozenset(step for step, own in letters.items() if letter in own))
+    return out

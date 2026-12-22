@@ -243,3 +243,39 @@ def test_other_values_under_a_label_are_noticed(below):
                                           ("Perimeter", "Perimeter = l + b + l + b\n= 2(l + b)\n= 100")])
 def test_a_formula_under_a_label_is_skipped(name, answer):
     assert mark([(name, ("100",))], answer).marks == 1
+
+
+@pytest.mark.parametrize("latex", [False, True])
+@pytest.mark.parametrize("answer", [
+    "Interest = 1200\nI = 6200", "SI = 1200\nI = 6200", "S.I. = 1200\nI = 6200", "Simple interest = 1200\nI = 6200", "Amount = 6200\nA = 1200",
+    "Total amount = 6200\nA = 1200", "I = 6200\nInterest = 1200", "A = 1200\nAmount = 6200", "Interest = 1200\ni = 6200",
+    "Interest = 1200\n6200 = I", "Interest = 1200\n2I = 12400", "Interest = 1200\nI = 5000 + 1200 = 6200", "Interest = 1200\nI = 5000 + 1200\n= 6200",
+    "Interest = PRT/100\n= 1200\nI = 6200", "Interest = 1200\nI = 6200\nAmount = 6200", "SI = 1200\nI = 6200\nAmount = 6200",
+    "I = 6200\nSI = 1200\nAmount = 6200", "SI = 1200\nAmount = 6200\nI = 6200", "SI = 1200\nAmount = 6200\nA = 1200",
+    "a = 1200\nSI = 1200\nAmount = 6200", "i = 6200\nSI = 1200\nA = 6200",
+    "1200 = a\nSI = 1200\nAmount = 6200"])
+def test_the_letter_of_a_label_belongs_to_the_same_step(answer, latex):
+    assert mark(INTEREST, answer.replace(" ", "") if latex else answer, BOTH_Q, latex=latex).marks is None
+
+
+@pytest.mark.parametrize("latex", [False, True])
+@pytest.mark.parametrize("answer", ["SI = 1200\nA = 6200", "I = 1200\nAmount = 6200", "Interest = 1200\nI = 1200\nA = 6200", "SI = 1200\nI = 1200\nA = 6200",
+                                    "Interest = PRT/100\nI = 1200\nA = 6200", "I = 5000*8*3/100\nInterest = 1200\nAmount = 6200\nA = 6200"])
+def test_a_letter_that_agrees_with_its_label_is_marked(answer, latex):
+    assert mark(INTEREST, answer.replace(" ", "") if latex else answer, BOTH_Q, latex=latex).marks == 2
+
+
+def test_a_letter_two_labels_share():
+    steps = [("Speed", ("60",)), ("Side", ("5",))]
+    assert mark(steps, "Speed = 60\nSide = 5").marks == 2
+    assert mark(steps, "Speed = 60\nS = 60\nSide = 5").marks == 2
+    for answer in ("Speed = 60\nS = 5", "S = 60\nSide = 5", "Speed = D/T\nSide = l + b\nS = 60\nS = 5", "Speed = 60\nSide = 5\nS = 7"):
+        assert mark(steps, answer).marks is None
+
+
+def test_letters_without_a_label_are_free():
+    roots = [("First root", ("5",)), ("Second root", ("7",))]
+    assert mark(roots, "x = 5\nx = 7", "Solve.").marks == 2
+    assert mark(roots, "x = 5\nx = 7", "Solve.", latex=True).marks == 2
+    assert mark(AREA, "a = 10\nArea = 10*10 = 100").marks == 1          # the side, not the area
+    assert mark([("Side", ("10",)), ("Area", ("100",))], "Side = 10\nArea = 100").marks == 2

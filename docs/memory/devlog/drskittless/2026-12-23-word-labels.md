@@ -14,3 +14,4 @@
 - The label becomes its first letter, so `Area = 90` and `A = 100` are seen as two values for one thing.
 - Known limit: `Area = l*b`, then `l = 10, b = 9`, then `= 90`, then `Area = 100` is marked, because `= 90` is no longer directly under the label.
 - Known limit, on `main` too: TexTeller ignores a line drawn through the writing, so a crossed-out `100` can be marked. This needs an image check in the reader.
+- Review of PR 49 found that `Interest = 1200`, then `I = 6200` earned the amount too. A letter now belongs to the step whose label was used.

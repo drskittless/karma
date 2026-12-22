@@ -12,7 +12,7 @@ from karma.scoring import maths
 from karma.scoring.latex import try_linear
 
 from .confidence import DEFAULT_THRESHOLD, clamp01, line_confidence, question_confidence
-from .labels import Label, read_label, step_labels
+from .labels import Label, letter_steps, read_label, step_labels
 from .protocols import AnswerReader
 
 MODEL = "karma-maths-marker"
@@ -231,6 +231,7 @@ class MathsMarker:
                 if label.steps and not label.unclear:                   # a heading, or a formula such as `SI = PRT/100`
                     lines[n] = ("", c, b, raw, tex)
             labels.append(label)
+        letters = letter_steps([(t, raw) for t, _, _, raw, _ in lines], labels, names)
         t1 = time.perf_counter()
         model = f"{MODEL}+{source}" if source else MODEL
         ms = lambda a, b: int((b - a) * 1000)
@@ -241,7 +242,7 @@ class MathsMarker:
             return self._teacher(req, "several units on one line: the teacher marks", model,
                                  timings={"read": ms(t0, t1), "check": 0, "total": ms(t0, t1)})
         try:
-            awards, status = self._check(req, lines, units, labels)
+            awards, status = self._check(req, lines, units, labels, letters)
         except _OutOfTime:
             t2 = time.perf_counter()
             return self._teacher(req, "too much to check in the time allowed", model,
@@ -263,7 +264,7 @@ class MathsMarker:
         zero = tuple(StepAward(a.step_id, Fraction(0), a.evidence, a.confidence, a.box) for a in awards)
         return self._teacher(req, why + ": the teacher marks", model, zero, conf, timings)
 
-    def _check(self, req: MarkRequest, lines, units, labels):
+    def _check(self, req: MarkRequest, lines, units, labels, letters):
         """Per-step awards (full marks when evidenced; the caller zeroes them on a teacher route) and statuses."""
         steps = req.steps
         raw = [r for *_, r, _ in lines]
@@ -295,7 +296,11 @@ class MathsMarker:
             return unit == wanted[value][1] or (unit is None and value in one_unit)
 
         def about(i, s):                    # `Amount = 1200` says nothing about the interest, whatever its value
-            return not labels[i].steps or s.id in labels[i].steps
+            named = labels[i].steps or letters[i]       # after `Interest = 1200`, `I` is the interest too
+            return not named or s.id in named
+
+        def proves(i, s):                   # a letter that stands for two labelled steps proves neither
+            return about(i, s) and len(letters[i]) < 2
 
         shown = [f"{t} {u}" if u else t for (t, *_), u in zip(lines, units)]
         shown = [label.written + t[1:] if label.line else t for label, t in zip(labels, shown)]
@@ -305,7 +310,7 @@ class MathsMarker:
                        for i in range(len(lines))]
         status, found = {}, {}
         for s in steps:
-            hits = [(lines[i][1], i, v) for i in range(len(lines)) if lines[i][0] and about(i, s) for v in s.accepted
+            hits = [(lines[i][1], i, v) for i in range(len(lines)) if lines[i][0] and proves(i, s) for v in s.accepted
                     if verdict(i, v, s.check_method) is _EV]
             if hits:
                 conf, i, v = max(hits, key=lambda h: (h[0], -h[1]))
@@ -318,8 +323,12 @@ class MathsMarker:
                     if units[j] and not re.match("[ckm][mg]", units[j]):    # the h of `12 = 3h` may be the unknown
                         theirs = theirs | _symbols(units[j])
                     if j > first:               # `120`, `h = 120`, `120 m`, `2x+1 = 11`: it may be the final answer
-                        return with_units or bool(mine & theirs) or not theirs or _says_something(raw[j]) or lines[j][1] < self.threshold
+                        return with_units or bool(mine & theirs) or not theirs or s.id in letters[j] or _says_something(raw[j]) or lines[j][1] < self.threshold
                     if s.id in labels[j].steps:     # `Area = 90`, then `100`
+                        return True
+                    if s.id in letters[j] and (any(str(x).isupper() for x in theirs)    # `a = 10` may be a side of the area
+                                               or any(_verify(side, wanted[v][0], "") is _EV for side in lines[j][0].split("=")
+                                                      for o in steps if o is not s for v in o.accepted)):
                         return True
                     if units[j] and any(number(j, v, "") is _EV for v in s.accepted):       # `17.5 kg`, then `17.5`
                         return True
