@@ -124,6 +124,9 @@ packages/<package>/
 script, question_id, part, max_marks, mark, step_marks_json, page, notes
 ```
 
+- `question_id` is the scheme's question ID, such as `Q36(ii)`.
+- `part` is the option attempted in an OR question, such as `A`. It is empty for every other question.
+
 | Answer | `mark` | `notes` |
 |---|---|---|
 | Marked | the mark, such as `2` or `3/2` | anything |
@@ -140,6 +143,7 @@ An empty `mark` means the item is skipped and counted as skipped. It is never re
 
 - `page` starts at 1.
 - `box` is `x0, y0, x1, y1` as fractions of the page from 0 to 1, measured from the top left.
+- Answers are listed by `question_id` only, without `part`.
 - An answer can have several boxes, in reading order. Blank answers have no entry.
 
 **Transcripts** are typed by a person, for at least 5 answers, all from calibration scripts. Plain UTF-8, with line breaks and spelling mistakes kept as written. `[?]` marks illegible text and is left out of the character error rate.
