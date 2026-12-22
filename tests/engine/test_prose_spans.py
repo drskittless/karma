@@ -123,3 +123,19 @@ def test_overlong_quote_rejected():
     answer = "water lost through stomata " * 20
     assert verify_quote(("water lost through stomata " * 5)[:160], answer) is not None
     assert verify_quote("water lost through stomata " * 7, answer) is None
+
+
+def test_quote_must_start_and_end_on_word_boundaries():
+    def never_exact(quote, answer):
+        m = verify_quote(quote, answer, "Q?")
+        assert m is None or m.score < 1.0                     # a partial-word hit is at best fuzzy, which never auto-awards
+    never_exact("aerobic respiration releases more energy", "Anaerobic respiration releases more energy than the other kind.")
+    never_exact("organic compounds are formed", "Inorganic compounds are formed in this reaction.")
+    never_exact("compounds are form", "Organic compounds are formed here.")
+    never_exact("organic compounds are fromed", "Inorganic compounds are formed here.")
+    both = "Inorganic compounds are formed. Organic compounds are formed."
+    m = verify_quote("organic compounds are formed", both, "Q?")
+    assert m and both[m.start:m.end] == "Organic compounds are formed" and m.score == 1.0
+    later = "Anaerobic respiration is slow. Aerobic respiration releases more energy."
+    m = verify_quote("aerobic respiration releases more energy", later, "Q?")
+    assert m and later[m.start:m.end] == "Aerobic respiration releases more energy" and m.score == 1.0

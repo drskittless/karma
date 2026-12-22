@@ -4,14 +4,15 @@ Owner: Lane A (rajatgupta8845).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- `__init__.py`, `protocols.py`, `confidence.py`, `maths.py`, `prompt.py` (prose prompt, schema, sanitising), `spans.py` (quote verification)
+- `__init__.py`, `protocols.py`, `confidence.py`, `maths.py`, `prompt.py` (prose prompt, schema, sanitising), `spans.py` (quote verification), `prose.py` (theory and English markers)
 
 ## Public API
 - `protocols`: `LineReading`, `AnswerReader`, `ReaderUnavailable`, `LLMClient`.
 - `confidence`: `DEFAULT_THRESHOLD`, `MIN_TOKEN_WEIGHT`, `line_confidence`, `question_confidence`.
 - `maths`: `MathsMarker` (a `MarkingService`), `MODEL`, `MODEL_VERSION`.
-- `prompt`: `PROMPT_VERSION`, the `MAX_*_CHARS` caps, `PromptError`, `PromptTooLong`, `INSTRUCTION_PATTERN`, `sanitise`, `label_map`, `decision_schema`, `build_prompt`, `prompt_fits`, `addressed_to_marker`.
-- `spans`: `SpanMatch`, `normalise`, `verify_quote`, `keyword_overlap`.
+- `prompt`: `PROMPT_VERSION`, the `MAX_*_CHARS` caps, `PromptError`, `PromptTooLong`, `INSTRUCTION_PATTERN`, `sanitise`, `label_map`, `decision_schema`, `build_prompt`, `prompt_fits`, `addressed_to_marker`, `has_control_tokens`.
+- `spans`: `SpanMatch`, `normalise`, `verify_quote`, `keyword_overlap`, `scheme_word_share`.
+- `prose`: `ProseMarker`, `TheoryMarker`, `EnglishMarker` (`MarkingService`s with an injected reader and `LLMClient`), `MODEL`, `MODEL_VERSION`.
 
 ## Depends on
 - `karma.contracts`, `karma.scoring`. Never import `karma_ml`, `karma_web` or `research`; readers are injected through `AnswerReader`.
@@ -28,6 +29,13 @@ Agent: see `.claude/agents/` for canonical roles.
   - Question, scheme and answer go through `sanitise` (special tokens, role markers, invisible characters removed; every remaining `<` and `>` made full-width). The answer sits last inside hash-derived tags. `build_prompt` fails closed (`PromptError`) unless the structure is exactly as built, and never truncates (`PromptTooLong`).
   - Question mark annotations such as `(3 marks)` or `[2]` are removed. `addressed_to_marker` runs on sanitised text; spaced-out letters and look-alike letters from other scripts are not detected, so it is a pre-filter, not a defence.
   - A quote counts only when `verify_quote` finds it in the answer and it is not mostly copied from the question. A-4b auto-awards only on `score == 1.0` (exact after normalisation); fuzzy matches (`max_edit_ratio`) may only lower confidence or route to the teacher, because one-word edits can flip the meaning (mitosis/meiosis).
+- Prose routing (A-4b), the model can only lower automation and marks come only from the scheme:
+  - Teacher before any model call: OR group, wrong subject, bad scheme (steps not `point`, marks not positive `Fraction`s, over `max_steps`, English steps or phrases that mention expression, grammar, style, tone, coherence, structure, layout, word limit and similar), no or unreadable answer (non-str text, reader confidence outside [0,1], over 20% empty lines, median line confidence under 0.5), over-long or under 3 words, chat tokens or control characters in the answer (`has_control_tokens`), `addressed_to_marker` (includes labels such as `P1 =`, `verdict:` and "dear evaluator"), keyword stuffing (80% scheme words and under 5 others), no LLM, prompt refused or too big.
+  - Teacher after the call: exception, reply not exactly one valid decision per label (re-checked here, and any error while routing), `unclear`, `not_met` with a quote, a `met` quote that is not exact on whole words (`score < 1.0`), copied from the question, covering under half the step's keywords, in a sentence with a negation or contrast word the step does not use, or sharing words with another met step's quote; no point met (never a machine 0); or a `not_met` with `allow_partial` off (the default).
+  - A met step's confidence is the weakest covered line times `0.5 + 0.5 * keyword overlap`; a `not_met` step's is the answer confidence times `1 - overlap` over the whole answer. A met step whose `requires` is not met, without `carry_forward`, awards 0, repeated until stable.
+  - `allow_partial` is off by default until thresholds are calibrated (A-5): a missed point made in other words has overlap 0, so a `not_met` verdict would carry confidence 1.0 and be deducted with no threshold able to catch it. With it off, any missed point sends the whole answer to the teacher (`marks=None`, zero awards); `allow_partial=True` is opt-in only.
+  - Auto marks are the sum of met steps' marks. The threshold is the last comparison and nothing else depends on it.
+  - Teacher results keep evidence and confidence with `marks=None` and zero awards. Student text and model output are never logged above DEBUG.
 - Deterministic: the same request gives the same result (timings aside).
 
 ## Test
