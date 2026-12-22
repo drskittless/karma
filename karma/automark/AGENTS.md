@@ -19,6 +19,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - Everything else routes to the teacher with `marks=None` and zero awards, never a machine 0: OR groups, non-maths or uncheckable schemes (checked before any reader call), an unavailable or missing reader, unreadable, unsupported or low-confidence lines.
 - Student text and reader output are untrusted and never evaluated; any checker failure becomes REFER.
 - A line that shares a variable with the evidencing line but evidences no step's value is a contradiction and refers the step.
+- A later line that no step explains and whose final value is a number states a different final value and refers the step.
 - `confidence.py` constants are provisional (they match `karma_web/config.py` gates 0.99 and 0.90); A-5's `eval/thresholds.json` replaces them.
 - Deterministic: the same request gives the same result (timings aside).
 
