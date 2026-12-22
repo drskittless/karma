@@ -15,7 +15,7 @@ from .confidence import DEFAULT_THRESHOLD, clamp01, line_confidence, question_co
 from .protocols import AnswerReader
 
 MODEL = "karma-maths-marker"
-MODEL_VERSION = "maths-marker-2"
+MODEL_VERSION = "maths-marker-3"
 CHECK_SECONDS = 5.0                         # per answer: untrusted text must not keep the checker busy for hours
 _KINDS = ("maths_value", "maths_expr")
 _EV, _NOT, _REF = maths.Status.EVIDENCED, maths.Status.NOT_EVIDENCED, maths.Status.REFER
@@ -27,6 +27,40 @@ class _OutOfTime(Exception):
 
 def _clip(text: str) -> str:
     return text if len(text) <= 200 else text[:199] + "…"
+
+
+# A unit is split off the end of a value and compared by name. It never enters the algebra, where 5 m 30 cm would be
+# multiplied out and equal 30 m 5 cm. Units are looked for only when a scheme value ends in one (`616 cm^2`, `17.5 m`).
+_GAP = r"(?:\\[,;: ]|\\q?quad|[\s~])*"
+_NAME = r"(?:km\s*/\s*h|m\s*/\s*s|mm|cm|km|kg|[msgh])"
+_POWER = r"(?:\s*\^\s*(?:\{\s*[23]\s*\}|[23]))?"
+_WRAPPED = re.compile(rf"\\(?:mathrm|text|operatorname)\s*\{{[\s~]*({_NAME}{_POWER})[\s~]*\}}")
+_SCHEME_VALUE = re.compile(rf"\s*(-?\d+(?:\.\d+)?(?:/\d+)?)(?:\s*(?=[mck][mg])|\s+)({_NAME}{_POWER})\s*")
+_LAST_UNIT = re.compile(rf"(?<=[\d)}}]){_GAP}({_NAME}{_POWER})[\s.]*$")
+_INNER_UNIT = re.compile(rf"[\d)}}]{_GAP}(?:mm|cm|km|kg)|(?:(?<!\^)(?<!\^\{{)\d|\)){_GAP}[msgh](?![A-Za-z])")
+# scheme values that would be multiplied out: `5 m 30 s`, `2h 30m`, `12 m × 5 m`, `5 m (30 s)`
+_MIXED_VALUE = re.compile(r"\d\s*[A-WYZa-wyz]\s+\d|\d\s*[msghlt]\s*[x×*·]\s*\d|\(\s*\d+\s*[msghlt]\s*\)")
+
+
+def _name(unit: str) -> str:
+    return re.sub(r"[\s{}]", "", unit)
+
+
+def _scheme_value(text) -> tuple:
+    """(value, unit) of an accepted value; the unit is None when it has none."""
+    m = _SCHEME_VALUE.fullmatch(text) if isinstance(text, str) else None
+    return (m[1], _name(m[2])) if m else (text, None)
+
+
+def _split_unit(text: str) -> tuple[str, str | None, bool]:
+    """(text without its last unit, that unit or None, whether another unit is left inside)."""
+    text = text.strip().replace("²", "^2").replace("³", "^3")
+    end = next((e for e in (r"\]", "$") if text.endswith(e)), "")
+    body, unit = _WRAPPED.sub(r" \1", text.removesuffix(end)), None
+    m = _LAST_UNIT.search(body)
+    if m and not (len(_name(m[1])) == 1 and re.search(r"\^\s*(?:\d|\{[^{}]*\})$", body[:m.start()])):     # r^{2}h is algebra
+        body, unit = body[:m.start()], _name(m[1])
+    return body + end, unit, bool(_INNER_UNIT.search(body))
 
 
 def _verify(line: str, value: str, method: str) -> maths.Status:
@@ -139,20 +173,24 @@ class MathsMarker:
                 return f"step {s.id} is not a maths step"
             if not s.accepted:
                 return f"step {s.id} has no accepted value"
+            if any(isinstance(v, str) and _MIXED_VALUE.search(v) for v in s.accepted):
+                return f"step {s.id} scheme value mixes units"
+            if any(unit and not Fraction(value) for value, unit in map(_scheme_value, s.accepted)):
+                return f"step {s.id} scheme value is zero with a unit"      # `0 L` would equal `0 cm`
             try:
-                for text in (*s.accepted, *([s.check_method] if s.check_method else [])):
+                for text in (*(_scheme_value(v)[0] for v in s.accepted), *([s.check_method] if s.check_method else [])):
                     maths.parse(text)
             except Exception:
                 return f"step {s.id} scheme value is not checkable"
         return ""
 
-    def _lines(self, req: MarkRequest) -> tuple[list[tuple[str, float, tuple | None, str]], str, str]:
-        """(text, confidence, box, text as read) per line, the source name, and a reason when no lines can be had."""
+    def _lines(self, req: MarkRequest) -> tuple[list[tuple[str, float, tuple | None, str, bool]], str, str]:
+        """(text, confidence, box, text as read, is it LaTeX) per line, the source name, and a reason when there are none."""
         if req.answer_text is not None and req.answer_text.strip():
             raw = req.answer_text.splitlines()
-            lines = [(try_linear(t) if any(c in t for c in "\\{$") else t.strip(), self.text_confidence, None, t)
-                     for t in raw if t.strip()]
-            return lines, "text", ""
+            latex = [any(c in t for c in "\\{$") for t in raw]
+            return [(try_linear(t) if tex else t.strip(), self.text_confidence, None, t, tex)
+                    for t, tex in zip(raw, latex) if t.strip()], "text", ""
         if not req.answer_image:
             return [], "", "no answer supplied"
         if self.reader is None:
@@ -161,7 +199,8 @@ class MathsMarker:
             readings = list(self.reader.read(req.answer_image))
         except Exception:
             return [], "", "reader unavailable"
-        return ([(try_linear(r.text) if r.latex else r.text.strip(), line_confidence(r.confidence, r.min_conf), _box(r.box), r.text or "")
+        return ([(try_linear(r.text) if r.latex else r.text.strip(), line_confidence(r.confidence, r.min_conf),
+                  _box(r.box), r.text or "", bool(r.latex))
                  for r in readings],
                 getattr(self.reader, "name", "reader"), "")
 
@@ -171,14 +210,23 @@ class MathsMarker:
         if reason:
             return self._teacher(req, reason)
         lines, source, reason = self._lines(req)
+        units, mixed = [None] * len(lines), False
+        if any(_scheme_value(v)[1] for s in req.steps for v in s.accepted):
+            split = [_split_unit(raw) for *_, raw, _ in lines]
+            units, mixed = [u for _, u, _ in split], any(m for *_, m in split)
+            lines = [(try_linear(body) if tex else body.strip(), c, b, raw, tex)
+                     for (body, *_), (_, c, b, raw, tex) in zip(split, lines)]
         t1 = time.perf_counter()
         model = f"{MODEL}+{source}" if source else MODEL
         ms = lambda a, b: int((b - a) * 1000)
         if reason or not lines or len(lines) > self.max_lines or not any(_parses(t.removeprefix("=")) for t, *_ in lines):
             return self._teacher(req, reason or "answer not readable as checkable maths", model,
                                  timings={"read": ms(t0, t1), "check": 0, "total": ms(t0, t1)})
+        if mixed:
+            return self._teacher(req, "several units on one line: the teacher marks", model,
+                                 timings={"read": ms(t0, t1), "check": 0, "total": ms(t0, t1)})
         try:
-            awards, status = self._check(req, lines)
+            awards, status = self._check(req, lines, units)
         except _OutOfTime:
             t2 = time.perf_counter()
             return self._teacher(req, "too much to check in the time allowed", model,
@@ -194,25 +242,39 @@ class MathsMarker:
         zero = tuple(StepAward(a.step_id, Fraction(0), a.evidence, a.confidence, a.box) for a in awards)
         return self._teacher(req, why + ": the teacher marks", model, zero, conf, timings)
 
-    def _check(self, req: MarkRequest, lines):
+    def _check(self, req: MarkRequest, lines, units):
         """Per-step awards (full marks when evidenced; the caller zeroes them on a teacher route) and statuses."""
         steps = req.steps
-        raw = [r for *_, r in lines]
-        lines = [(t[1:].strip() if t.startswith("=") else t, c, b) for t, c, b, _ in lines]   # "=118" continues the line above
+        raw = [r for *_, r, _ in lines]
+        wanted = {v: _scheme_value(v) for s in steps for v in s.accepted}
+        with_units = any(unit for _, unit in wanted.values())
+        # `500` after `5 m` is no repeat when the step accepts `5 m` or `500 cm`
+        one_unit = {v for s in steps if len({wanted[v][1] for v in s.accepted} - {None}) < 2 for v in s.accepted}
+        lines = [(t[1:].strip() if t.startswith("=") else t, c, b) for t, c, b, *_ in lines]   # "=118" continues the line above
         cache, deadline = {}, time.monotonic() + CHECK_SECONDS
 
         def in_time():
             if time.monotonic() > deadline:
                 raise _OutOfTime
 
-        def verdict(i, value, method):
+        def number(i, value, method):       # the verdict on the value alone, whatever the units say
             key = (i, value, method)
             if key not in cache:
                 in_time()
-                cache[key] = _verify(lines[i][0], value, method)
+                cache[key] = _verify(lines[i][0], wanted[value][0], method)
             return cache[key]
 
-        explained = [any(verdict(i, v, "") is _EV for s in steps for v in s.accepted) for i in range(len(lines))]
+        def verdict(i, value, method):
+            found, unit = number(i, value, method), wanted[value][1]
+            if units[i] == unit or found is not _EV:
+                return found
+            return _REF if units[i] is None else _NOT       # `616` for `616 cm^2` is unclear, `616 m^2` is wrong
+
+        def fits(unit, value):              # `44 × 14` is good working for `616 cm^2`, though it does not prove it
+            return unit == wanted[value][1] or (unit is None and value in one_unit)
+
+        shown = [f"{t} {u}" if u else t for (t, *_), u in zip(lines, units)]
+        explained = [any(fits(units[i], v) and number(i, v, "") is _EV for s in steps for v in s.accepted) for i in range(len(lines))]
         unexplained = [not explained[i] and any(verdict(i, v, "") is _NOT for s in steps for v in s.accepted)
                        for i in range(len(lines))]
         status, found = {}, {}
@@ -227,34 +289,48 @@ class MathsMarker:
                 def conflicts(j):           # an unexplained line that disagrees with the evidencing line
                     in_time()
                     theirs = _symbols(lines[j][0])
+                    if units[j] and not re.match("[ckm][mg]", units[j]):    # the h of `12 = 3h` may be the unknown
+                        theirs = theirs | _symbols(units[j])
                     if j > first:               # `120`, `h = 120`, `120 m`, `2x+1 = 11`: it may be the final answer
-                        return bool(mine & theirs) or not theirs or _says_something(raw[j]) or lines[j][1] < self.threshold
+                        return with_units or bool(mine & theirs) or not theirs or _says_something(raw[j]) or lines[j][1] < self.threshold
+                    if units[j] and any(number(j, v, "") is _EV for v in s.accepted):       # `17.5 kg`, then `17.5`
+                        return True
                     if not mine & theirs:
                         return False
                     # 2x = 10 before x = 5 is working; 2x = 12 before x = 5 is a contradiction
-                    return not (_agrees(lines[j][0], solution) and lines[j][1] >= self.threshold
-                                and _only_accepted(lines[j][0], solution[0], {v for t in steps for v in t.accepted}))
+                    return not (units[j] in (None, units[i]) and _agrees(lines[j][0], solution) and lines[j][1] >= self.threshold
+                                and _only_accepted(lines[j][0], solution[0], {value for value, _ in wanted.values()}))
 
                 def unknown(j):             # a later line nobody can check that may state another final answer
                     if j <= first or explained[j] or unexplained[j]:
                         return False
                     bare = _LABEL.sub("", raw[j].strip(), count=1)
-                    for v in {v for t in steps for v in t.accepted}:
+                    unit = None
+                    if with_units:
+                        bare, unit, _ = _split_unit(bare)
+                    for value in wanted:
                         in_time()
-                        if _verify(bare, v, "") is _EV:
+                        if fits(unit, value) and _verify(bare, wanted[value][0], "") is _EV:
                             return False        # "answer 118" repeats the accepted value
+                    if with_units and any(ch.isalnum() or ch == "%" for ch in raw[j]):
+                        return True             # `kg` or `inches` alone may belong to the answer above
                     return _says_something(raw[j]) or lines[j][1] < self.threshold
 
                 clash = next((j for j in range(len(lines)) if unexplained[j] and conflicts(j)), None)
                 unsure = next((j for j in range(len(lines)) if unknown(j)), None)
                 if clash is not None:
-                    status[s.id], found[s.id] = _REF, (f"{lines[clash][0]} disagrees with {lines[i][0]}", 0.0, None)
+                    status[s.id], found[s.id] = _REF, (f"{shown[clash]} disagrees with {shown[i]}", 0.0, None)
                 elif unsure is not None:
                     status[s.id], found[s.id] = _REF, (f"cannot check the later line {raw[unsure].strip()}", 0.0, None)
                 else:
-                    status[s.id], found[s.id] = _EV, (lines[i][0], conf, lines[i][2])
+                    status[s.id], found[s.id] = _EV, (shown[i], conf, lines[i][2])
                 continue
-            nots = [(lines[i][1], lines[i][0]) for i in range(len(lines)) if lines[i][0] for v in s.accepted
+            bare = next((i for i in range(len(lines)) if units[i] is None for v in s.accepted
+                         if wanted[v][1] and number(i, v, s.check_method) is _EV), None)
+            if bare is not None:
+                status[s.id], found[s.id] = _REF, (f"{shown[bare]} has no unit", 0.0, None)
+                continue
+            nots = [(lines[i][1], shown[i]) for i in range(len(lines)) if lines[i][0] for v in s.accepted
                     if verdict(i, v, s.check_method) is _NOT]
             if nots:
                 conf, text = max(nots)
