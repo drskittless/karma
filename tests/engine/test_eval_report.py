@@ -1,0 +1,57 @@
+from eval.metrics import summarise
+from eval.report import MetricRow, NOT_READY, build_report, to_markdown
+import pytest
+
+
+def by_name(rows):
+    return {r.name: r for r in rows}
+
+
+def summary(n=100, n_auto=60, accuracy=0.97, mark_coverage=0.5):
+    return {"n": n, "n_auto": n_auto, "coverage": n_auto / n, "mark_coverage": mark_coverage, "accuracy": accuracy,
+            "wilson_lower": 0.9, "refer_rate": 1 - n_auto / n}
+
+
+def test_no_data_skips_every_real_metric_with_reason():
+    rows = build_report(None)
+    assert all(r.status == "skipped" and r.value is None for r in rows)
+    assert all(NOT_READY in r.note for r in rows if r.name in ("Coverage (items)", "Accuracy (auto items)", "Refer rate"))
+
+
+def test_statuses_measured_failed_skipped():
+    rows = by_name(build_report(summary(), agreement=(9, 10), seconds_per_question=2.0))
+    acc = rows["Accuracy (auto items)"]
+    assert acc.status == "measured" and "n=60" in acc.note and "Wilson lower bound 0.900" in acc.note
+    assert by_name(build_report(summary(accuracy=0.94)))["Accuracy (auto items)"].status == "failed"
+    assert rows["Human agreement (double-marked)"].value == 0.9
+    assert rows["Seconds per question"].status == "measured"
+    assert by_name(build_report(summary()))["Human agreement (double-marked)"].status == "skipped"
+    assert by_name(build_report(summary(n_auto=0, accuracy=None)))["Accuracy (auto items)"].status == "skipped"
+    assert by_name(build_report(summary(), cer_value=0.1))["CER (handwriting)"].status == "measured"
+    assert rows["CER (handwriting)"].status == "skipped"
+
+
+def test_teacher_minutes_always_skipped():
+    assert by_name(build_report(summary(), agreement=(1, 1), seconds_per_question=1.0))["Teacher minutes"].status == "skipped"
+
+
+def test_cost_needs_the_rate_and_is_labelled_an_estimate():
+    base = build_report(summary(mark_coverage=0.5), seconds_per_question=36.0)
+    assert by_name(base)["Cost per booklet (Rs)"].status == "skipped"
+    rows = by_name(build_report(summary(mark_coverage=0.5), seconds_per_question=36.0, cpu_rupees_per_hour=10,
+                                questions_per_booklet=30))
+    cost = rows["Cost per booklet (Rs)"]
+    assert cost.value == pytest.approx(25.74 + 30 * 36 * 10 / 3600 + 0.5 * 111)    # compute Rs 3
+    assert cost.note.startswith("ESTIMATE") and "Rs 10/h" in cost.note and "30 questions" in cost.note
+
+
+def test_markdown_is_aggregate_only_and_escapes_pipes():
+    md = to_markdown(build_report(summary()) + [MetricRow("x|y", 0.5, "measured", "a|b\nc")])
+    assert md.splitlines()[0] == "| Metric | Value | Status | Note |" and "x/y" in md and "a/b c" in md
+    assert "item_id" not in md and "Q1" not in md
+
+
+def test_status_is_validated():
+    with pytest.raises(ValueError):
+        MetricRow("x", 1.0, "great")
+    assert summarise([], 0.5)["n"] == 0

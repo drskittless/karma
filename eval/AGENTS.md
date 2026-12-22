@@ -1,22 +1,25 @@
-# eval: Evaluation harness (A-5): K5 tolerance, metrics and held-out threshold selection.
+# eval: Evaluation harness (A-5): K5 tolerance, metrics, held-out thresholds, ground-truth loaders, runner and report.
 
 Owner: Lane A (rajatgupta8845).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
 - `__init__.py`, `tolerance.py`, `metrics.py`, `thresholds.py`, `thresholds.json`
-- Coming in A-5b: `harness.py`, `report.py`, `groundtruth.py`.
+- `groundtruth.py`, `harness.py`, `report.py`
 
 ## Public API
 - `tolerance`: `tolerance(max_marks)`, `within(ai, human, max_marks)`. Marks are `Fraction`; floats raise `TypeError`.
 - `metrics`: `wilson_lower`, `cer`, `Outcome`, `outcome_from_result`, `summarise`.
 - `thresholds`: `SET_SPLITS`, `split_for`, `team_split`, `select_threshold`, `select_thresholds`, `load_thresholds`, `write_thresholds`.
+- `groundtruth`: `GtItem`, `load_marks_csv`, `primary_marks` (provisional: marker `primary`, else first sorted), `human_agreement`, `load_scheme`, `discover(root, mode)`; `load_team_questions` and `load_regions` raise `FormatUndefined` (GT-2 formats undefined).
+- `harness`: `run(pairs, service, split)` (any `MarkingService`), `evaluate`, `summarise_at`, `main(argv)`: `python -m eval.harness [--final] [--write-thresholds] [--out DIR]`. `build_requests` is pending the `regions.json` format, so a run with data reports `skipped`.
+- `report`: `MetricRow`, `build_report`, `to_markdown` (aggregates only; statuses measured, failed, skipped).
 - `thresholds.json`: the calibrated confidence threshold per subject and step kind.
   - `status: "uncalibrated"` (or a null/missing threshold) means never auto-mark. Consumers must treat it that way.
 
 ## Depends on
-- The standard library and `karma.contracts` only. Never import `research` or `karma_ml`; nothing in `karma`, `karma_ml` or `karma_web` imports `eval`.
-- Data stays in `KARMA_DATA_DIR`: no student text or ground truth in this folder.
+- The standard library, `karma.contracts`, `karma.paths`, `karma.marking.scheme` and `karma_web.schemes_io` (pure). `karma.automark` and `karma_ml.factory` are imported lazily, only inside the CLI run path. Never import `research`; nothing in `karma`, `karma_ml` or `karma_web` imports `eval`.
+- Data stays in `KARMA_DATA_DIR`: no student text or ground truth in this folder. Per-item detail goes only to `<KARMA_DATA_DIR>/runs/<timestamp>/`; `--out` inside the repo is refused.
 
 ## Invariants
 - Held-out split: set `cbse-30-2-1-W1` is calibration, `W2` and `W3` are the final test. The team set is split by `sha256("team:"+writer)`, first 40% calibration. Unknown sets or writers raise (fail closed).
@@ -25,8 +28,11 @@ Agent: see `.claude/agents/` for canonical roles.
 - An item is auto at threshold t when eligible (route `auto` at threshold 0) and `confidence >= t`; this mirrors `MathsMarker`.
 - `import eval` shadows the builtin only inside a module that imports it by that name.
 
+- Calibration mode never opens a test-split set; `--final` reads thresholds.json (error if uncalibrated) and never writes it. A metric with no data is `skipped` with a reason, never invented.
+- An exception in one item makes it ineligible (counted in errors); it never stops the run.
+
 ## Test
-- `uv run --frozen python -m pytest -q tests/engine/test_eval_tolerance.py tests/engine/test_eval_thresholds.py`
+- `uv run --frozen python -m pytest -q tests/engine -k eval`
 
 ## Last verified
 - 2026-12-22; owners and public API checked against code.

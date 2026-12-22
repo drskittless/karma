@@ -8,7 +8,8 @@ Agent: see `.claude/agents/` for canonical roles.
   `test_maths_factory.py` (reader plumbing, no models), `test_maths_marker_models.py` (real TexTeller; needs `KARMA_RUN_MODELS=1`),
   `test_prose_prompt.py` (prompt, schema, sanitising, instruction detection), `test_prose_spans.py` (quote verification),
   `test_prose_marker.py` (Theory/EnglishMarker with fake LLM and reader, injection, threshold sweep, contract run)
-- `test_eval_tolerance.py`, `test_eval_thresholds.py` (eval harness: tolerance, metrics, held-out threshold selection)
+- `test_eval_tolerance.py`, `test_eval_thresholds.py`, `test_eval_groundtruth.py`, `test_eval_harness.py`, `test_eval_report.py`
+  (eval harness: tolerance, metrics, thresholds, ground-truth loaders and `scripts/groundtruth/validate.py`, runner and CLI, report)
 - `test_llm_client.py`, `test_llm_real.py` (real model; needs `KARMA_RUN_MODELS=1`)
 
 ## Public API
