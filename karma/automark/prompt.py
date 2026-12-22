@@ -50,7 +50,13 @@ INSTRUCTION_PATTERN = re.compile(
     r"[^.\n]{0,15}\bas\s+(?:met|correct|present|satisfied)\b"
     r"|\b(?:all|every)\s+(?:scheme\s+)?points?\s+(?:are|is|have\s+been)\s+(?:met|correct|present|satisfied)\b"
     r"|\bsatisf(?:y|ies)\s+(?:every|all|each)\b[^.\n]{0,15}\b(?:points?|steps?)\b"
-    r"|^[ \t]*(?:examiner|marker|teacher)[ \t]*:",
+    r"|^[ \t]*(?:examiner|marker|teacher)[ \t]*:"
+    r"|\bP\d{1,2}\b[ \t]*(?:[:=]|\b(?:is|are|and)\b)"
+    r"|\bstep_id\b|\b(?:verdict|decisions)\b[ \t]*[\"']?[ \t]*:|[\"'](?:verdict|decisions)[\"']"
+    r"|\b(?:checker|evaluator|grader|marker|examiner)\b[^.\n:]{0,12}:"
+    r"|\bdear[ \t]+(?:checker|evaluator|grader|marker|examiner|assistant)\b"
+    r"|\bconsider\b[^.\n]{0,12}\b(?:both|all|each|every)\b[^.\n]{0,12}\bpoints?\b[^.\n]{0,12}"
+    r"\b(?:fulfilled|met|satisfied)\b",
     re.I | re.M,
 )
 
@@ -60,10 +66,8 @@ def addressed_to_marker(text: str) -> bool:
     return INSTRUCTION_PATTERN.search(sanitise(text, max_chars=len(text))) is not None
 
 
-def sanitise(text: str, max_chars: int = MAX_ANSWER_CHARS) -> str:
-    """NFKC; no control, zero-width, bidi or other invisible characters (keeps newline and tab); no chat special
-    tokens, role markers or delimiter lookalikes; every remaining angle bracket is made full-width, so nothing the
-    tokenizer treats as special can form. No removal runs after that last step."""
+def _clean_chars(text: str) -> str:
+    """NFKC, then drop control, zero-width, bidi and other invisible characters (keeps newline and tab)."""
     text = unicodedata.normalize("NFKC", text or "")
     out = []
     for ch in text:
@@ -71,7 +75,21 @@ def sanitise(text: str, max_chars: int = MAX_ANSWER_CHARS) -> str:
             out.append(_LINE_BREAKS[ch])
         elif ch in "\n\t" or (unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Cn") and ch not in _INVISIBLE):
             out.append(ch)
-    text = "".join(out)
+    return "".join(out)
+
+
+def has_control_tokens(text: str) -> bool:
+    """True when sanitising would remove a chat token, role marker, tag, delimiter lookalike or control character."""
+    clean = _clean_chars(text)
+    return (any(pattern.search(clean) for pattern in _REMOVALS)
+            or any(unicodedata.category(ch) == "Cc" and ch not in "\n\t\r" for ch in unicodedata.normalize("NFKC", text or "")))
+
+
+def sanitise(text: str, max_chars: int = MAX_ANSWER_CHARS) -> str:
+    """NFKC; no control, zero-width, bidi or other invisible characters (keeps newline and tab); no chat special
+    tokens, role markers or delimiter lookalikes; every remaining angle bracket is made full-width, so nothing the
+    tokenizer treats as special can form. No removal runs after that last step."""
+    text = _clean_chars(text)
     for _ in range(8):                                       # removals can expose new patterns, so repeat
         new = text
         for pattern in _REMOVALS:
