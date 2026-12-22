@@ -9,7 +9,7 @@
   - **Checks and history (no bypass):** required checks `backend`, `frontend` and `context` (branch must be up to date), linear history, no force-push, no deletion.
   - **Review:** PR required, 1 approval, CODEOWNERS review, squash merge only. The repo admin (integrator) may bypass review only, so integrator PRs still need green CI.
 - **People:** rajatgupta8845 (Lane A) and parthmehrotra-py (Lane B) have Write access. Issues #2–#21 are labelled and assigned.
-- **Project board:** [KARMA Phase 2](https://github.com/users/drskittless/projects/1).
+- **Project board:** "KARMA Phase 2", project 1 on the drskittless GitHub account.
 - **Lane A:** A-1 to A-5 are in open PRs #23 to #30, under review. Nothing is merged yet.
 - **Lane B:** not started. Next is B-1 (#13).
 - **Integrator:**
