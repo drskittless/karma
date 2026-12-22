@@ -4,7 +4,7 @@
 - **Demo C:** a per-question marking service. Input is the question, the marking scheme and a handwritten answer. Output is marks, confidence, route (auto or teacher), evidence and reason.
 - **Demo A:** a maths booklet where the AI sets marks it is confident about and teachers mark the rest.
 - **Accuracy bar (K5):** on auto-marked items, the AI mark is within ±10% of the question's max marks (rounded up to 0.5) on ≥95% of items.
-- **Constraints:** local CPU models only (K6). Subjects are Class 10 Maths, one theory subject and English, all from handwritten scans (K7).
+- **Constraints:** local CPU models only (K6). Subjects are Class 10 Maths, Science as the theory subject, and English, all from handwritten scans (K7). Ground truth covers Maths and Science only (K25).
 
 The lanes have disjoint write ownership. They meet through the frozen API in `karma/contracts/`; Lane B may import Lane A APIs listed below but must not edit them. Cross-lane tests and fixtures are integrator-owned. The integrator freezes the contract and `SchemeAdapter` before day 1. Until Lane A's real marker lands, Lane B builds against `FakeMarkingService`.
 
@@ -108,10 +108,36 @@ class MarkingService(Protocol):
 set_id, question_id, part, max_marks, marker, mark, step_marks_json, page, notes
 ```
 
-Theory/English team set:
-- `team/questions.json`: question, scheme steps and subject.
-- `team/answers/<question_id>/<writer>.png`
-- `team/marks.csv`, same columns as above.
+**Main marker.** `marks.csv` holds real marker names, never `primary`. The main marker of each paper is fixed:
+
+| Paper | Main marker | Used for |
+|---|---|---|
+| `cbse-30-2-1-W1` | Kshitij | calibration |
+| `cbse-30-2-1-W2` | Parth | final test |
+| `cbse-30-2-1-W3` | Kshitij | final test |
+
+- Never pick the main marker by sorted order.
+- If the main marker's `mark` is empty, skip the item. Never fall back to the second marker's mark.
+
+**Blank and unreadable answers.** A blank answer has `mark` 0 and `notes` starting with `blank`. An unreadable answer has an empty `mark` and `notes` starting with `unreadable`.
+
+**Scans.** `<set_id>/W1.pdf` (likewise `W2.pdf`, `W3.pdf`), one PDF per paper.
+
+**`<set_id>/regions.json`** maps each answer to its place in the scan:
+
+```json
+{"Q21": [{"page": 3, "box": [0.08, 0.12, 0.95, 0.31]}]}
+```
+
+- `page` starts at 1.
+- `box` is `x0, y0, x1, y1` as fractions of the page from 0 to 1, measured from the top left.
+- An answer can have several boxes, in reading order. Blank answers have no entry.
+
+**Science and Maths team set (GT-2, K25):**
+- `team/questions.json`: same layout as `scheme.json`, plus `"subject"` on each question: `"theory"` for Science or `"maths"`.
+- `team/answers/<question_id>/<writer>.png`. `<writer>` is a code such as `T1`, never a real name.
+- `team/marks.csv`: same columns as above, with `set_id` written as `team:<writer>`.
+- `team/transcripts/<question_id>/<writer>.txt`: the answer typed by a person, for at least 5 answers, all from calibration writers. Plain UTF-8, with line breaks and spelling mistakes kept as written. `[?]` marks illegible text and is left out of the character error rate.
 
 About 30% of items are double-marked, with a different `marker`, to measure human-to-human agreement.
 
@@ -132,7 +158,7 @@ The critical path is contract/adapter → B-4 → X-1 (which also waits for A-2 
 ### Integrator
 - **I-1:** freeze the contracts (`karma/contracts/{marking,fake}.py`, `tests/contracts/`).
 - **GT-1:** mark CBSE set *2024 Standard 30-2-1*, per question, with 30% double-marked.
-- **GT-2:** the team theory/English set (about 10 questions × about 5 handwritten answers, plus marks).
+- **GT-2:** the team Class 10 Science and Maths set (about 10 questions × about 5 handwritten answers, plus marks and at least 5 typed transcripts). Formats are in section 3.
 - **X-3:** demo script and rehearsal.
 
 ### Lane A: engine and evaluation

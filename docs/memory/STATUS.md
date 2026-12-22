@@ -9,14 +9,25 @@
   - **Checks and history (no bypass):** required checks `backend`, `frontend` and `context` (branch must be up to date), linear history, no force-push, no deletion.
   - **Review:** PR required, 1 approval, CODEOWNERS review, squash merge only. The repo admin (integrator) may bypass review only, so integrator PRs still need green CI.
 - **People:** rajatgupta8845 (Lane A) and parthmehrotra-py (Lane B) have Write access. Issues #2–#21 are labelled and assigned.
-- **Project board "KARMA Phase 2":** not yet created. It needs the gh `project` scope; the integrator runs the one-time board script.
-- **Lane A:** not started. Next is A-1 (#6).
+- **Project board:** [KARMA Phase 2](https://github.com/users/drskittless/projects/1).
+- **Lane A:** A-1 to A-5 are in open PRs #23 to #30, under review. Nothing is merged yet.
 - **Lane B:** not started. Next is B-1 (#13).
 - **Integrator:**
   - I-1 (#2): the contract is frozen in this setup PR; close #2 when it merges.
-  - GT-1 (#3) and GT-2 (#4): ground truth to prepare.
+  - GT-1 (#3): writing packs and the marking page are ready. No paper is marked yet.
+  - GT-2 (#4): Class 10 Science and Maths (K25). Not started.
   - Send `KARMA_DATA_SHARE.zip` privately to both developers.
 - **Blockers:** none.
+
+## Promised by the integrator
+Agreed on [#4](https://github.com/drskittless/karma/issues/4#issuecomment-7954913626). Formats are in `docs/team/PHASE2_SPLIT.md` section 3.
+
+| Promise | For | State |
+|---|---|---|
+| At least 5 typed transcripts of handwritten GT-2 answers, from calibration writers | A-4 (#9) | not started; needs the GT-2 answers |
+| GT-2 `team/questions.json`, answer images and `marks.csv` | A-4 (#9), A-5 (#10) | not started |
+| Name the main marker for GT-2 | A-5 (#10) | not decided |
+| File formats for `regions.json`, main markers and GT-2 | A-5 (#10) | done |
 
 ## Last verified checks (Windows, `scripts/check.sh` via Git Bash, 2026-12-22)
 
