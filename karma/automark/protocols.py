@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol, Sequence
+from typing import Any, Protocol, Sequence
 
 
 @dataclass(frozen=True)
@@ -22,3 +22,10 @@ class AnswerReader(Protocol):
     name: str
 
     def read(self, image: bytes) -> Sequence[LineReading]: ...
+
+
+class LLMClient(Protocol):
+    """Local language model that returns JSON constrained to ``schema``. The prompt is sent raw (already ChatML)."""
+    name: str
+
+    def complete_json(self, prompt: str, schema: dict, *, max_tokens: int = 256) -> Any: ...
