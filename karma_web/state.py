@@ -92,7 +92,7 @@ class BookletState:
         if kind == "start_marking":
             row = self._session.get(SchemeRow, a["scheme_id"])
             self.scheme_row = row
-            self.scheme = schemes_io.load(row.doc, row.author, row.status, row.reviewer, row.signer)
+            self.scheme = schemes_io.load(row.doc, row.author, row.status, row.reviewer, row.signer, row.fingerprint)
             self.ws = Workspace(self.scheme, self.booklet.booklet_id, self.exam.set_id, self.audit)
             cap.on_supersede(self.ws.invalidate_page)
             return None
@@ -124,8 +124,9 @@ def load(session: Session, booklet: Booklet) -> BookletState:
     exam = session.get(Exam, booklet.exam_id)
     audit = PersistentAudit(session)
     audit.muted = True
+    expected_pages = exam.expected_pages if booklet.page_count is None else booklet.page_count
     st = BookletState(booklet, exam, audit,
-                      BookletCapture(Manifest(booklet.booklet_id, exam.set_id, booklet.page_count or exam.expected_pages), audit,
+                      BookletCapture(Manifest(booklet.booklet_id, exam.set_id, expected_pages), audit,
                                      station=f"scan:{booklet.created_by}"),
                       _session=session)
     ops = session.scalars(select(Operation).where(Operation.booklet_id == booklet.id).order_by(Operation.seq)).all()

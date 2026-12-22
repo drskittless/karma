@@ -224,7 +224,7 @@ def auto_score(s: Session, booklet_pk: int) -> dict | None:
     if not e.ai_suggestions or row is None:
         return None
     try:
-        scheme = schemes_io.load(row.doc, row.author, row.status, row.reviewer, row.signer)
+        scheme = schemes_io.load(row.doc, row.author, row.status, row.reviewer, row.signer, row.fingerprint)
         st = load(s, b)
         with audited(s) as log:
             return autoscore.score_booklet(s, log, b, st.capture.current(), row, scheme,

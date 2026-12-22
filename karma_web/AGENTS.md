@@ -15,6 +15,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Invariants
 - Authorization is server-side. Booklet writes use `state.execute` and audited writes. No write locks during model inference.
+- Signed schemes require a stored fingerprint that matches the loaded scheme, including legacy review and sign records.
 - Settings, engine, session factory and jobs live on app state; tests build multiple apps per process. Exam deletion keeps a SQLite backup unless the admin opts out.
 - Auto-mark (B-4) stores the returned MarkResult in the op payload (Fractions as strings, without timings_ms); replay applies the recorded payload and never calls MarkingService.
 

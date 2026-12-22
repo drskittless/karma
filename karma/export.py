@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from fractions import Fraction
 
 from karma.audit import AuditLog
 from karma.capture.reconcile import BookletCapture
@@ -17,11 +18,17 @@ class ExportBlocked(Exception):
         self.reasons = reasons
 
 
+def format_marks(marks: Fraction) -> str:
+    """Render fractional marks to two decimal places using exact half-even rounding."""
+    return str(marks.numerator) if marks.denominator == 1 else format(marks, ".2f")
+
+
 def export(capture: BookletCapture, scheme: Scheme, ws: Workspace, submitted: BookletResult,
            signed_by: str | None, audit: AuditLog) -> dict:
     reasons: list[str] = []
     if not capture.released:
         reasons.append("capture not released (reconciliation incomplete)")
+    reasons.extend(f"capture: {d.kind.value}@{d.page_no}: {d.detail}" for d in capture.check())
     try:
         scheme.ensure_active_for(capture.manifest.set_id)
     except SchemeError as e:
@@ -44,8 +51,8 @@ def export(capture: BookletCapture, scheme: Scheme, ws: Workspace, submitted: Bo
         "set_id": capture.manifest.set_id,
         "scheme_version": scheme.version,
         "scheme_fingerprint": scheme.fingerprint,
-        "total": str(server.total),
-        "questions": {q: {"state": r.state.value, "marks": str(r.ticks * scheme.tick), "option": r.option_id}
+        "total": format_marks(server.total),
+        "questions": {q: {"state": r.state.value, "marks": format_marks(r.ticks * scheme.tick), "option": r.option_id}
                       for q, r in server.questions.items()},
         "signed_by": signed_by,
         "pages": [list(p.key) for p in capture.current()],
