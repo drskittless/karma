@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type TryQuestion, type TryResult } from "../lib/api";
 import { can, useAuth } from "../lib/auth";
-import { marks, pct } from "../lib/format";
+import { pct } from "../lib/format";
 import { Button, Card, Chip, ErrorBanner, Field, inputCls, Notice } from "../components/ui";
 
 type Kind = "maths_value" | "mcq";
@@ -165,11 +165,11 @@ function Result({ r, steps }: { r: TryResult; steps: StepForm[] }) {
   return (
     <div className="space-y-4 text-sm">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="text-3xl font-semibold text-slate-900">{auto ? marks(r.marks) : "—"} <span className="text-lg text-slate-500">/ {marks(r.max_marks)}</span></span>
+        <span className="text-3xl font-semibold text-slate-900">{auto ? r.marks : "—"} <span className="text-lg text-slate-500">/ {r.max_marks}</span></span>
         <Chip className={auto ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}>{auto ? "Marked by KARMA" : "Goes to a teacher"}</Chip>
         <span className="text-slate-600">Confidence {pct(Math.floor(r.confidence * 1000) / 10)}</span>
       </div>
-      {r.suggested_marks && <Notice>Suggested for the teacher: {marks(r.suggested_marks)} / {marks(r.max_marks)}. This is not a mark.</Notice>}
+      {r.suggested_marks && <Notice>Suggested for the teacher: {r.suggested_marks} / {r.max_marks}. This is not a mark.</Notice>}
       <p className="text-slate-700">{r.reason}</p>
       {r.steps.length > 0 && (
         <table className="w-full text-left">
@@ -178,7 +178,7 @@ function Result({ r, steps }: { r: TryResult; steps: StepForm[] }) {
             {r.steps.map((s) => (
               <tr key={s.step} className="border-b border-slate-100 align-top">
                 <td className="py-1.5 pr-2">{steps[Number(s.step.slice(1)) - 1]?.description ?? s.step}</td>
-                <td className="pr-2">{marks(auto ? s.awarded : s.suggested)}</td>
+                <td className="pr-2">{(auto ? s.awarded : s.suggested) ?? "—"}</td>
                 <td className="break-all">{s.evidence_text}</td>
               </tr>
             ))}

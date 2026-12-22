@@ -126,6 +126,16 @@ export interface Proposal {
   question_id: string; item_id: string; proposal: "evidenced" | "not_evidenced" | "refer" | string; proposed_ticks: number;
   model_version: string; detail: { option_id?: string; line?: string; reason?: string } | null; timestamp: string;
 }
+export interface TryQuestion {
+  question_id: string; subject: "maths" | "theory" | "english"; question_text: string; max_marks: string; answer_image: string;
+  steps: { id: string; description: string; marks: string; kind: string; accepted: string[] }[];
+}
+export interface TryResult {
+  question_id: string; marks: string | null; suggested_marks: string | null; max_marks: string; confidence: number; route: "auto" | "teacher";
+  steps: { step: string; awarded: string; suggested: string | null; evidence_text: string; confidence: number; box: [number, number, number, number] | null }[];
+  reason: string; model: string; model_version: string; threshold: number; timings: Record<string, number>;
+  lines_read: { text: string; confidence: number }[]; provisional: boolean;
+}
 export interface AuditEntry { seq: number; timestamp: string; actor: string; action: string; data: Record<string, unknown>; hash: string }
 
 export class ApiError extends Error {
@@ -249,6 +259,7 @@ export const api = {
   result: (id: number) => call<Result>("GET", `/booklets/${id}/result`),
   aiEvaluate: (id: number) => call<Proposal[]>("POST", `/booklets/${id}/ai-evaluate`),
   remark: (id: number, q: string, text: string) => call<Workspace>("POST", `/booklets/${id}/questions/${q}/remark`, { text }),
+  markQuestion: (b: TryQuestion) => call<TryResult>("POST", "/mark-question", b),
   audit: (bookletId?: string) => call<{ verified: boolean; count: number; entries: AuditEntry[] }>("GET", `/audit${bookletId ? `?booklet_id=${encodeURIComponent(bookletId)}` : ""}`),
 
   // Files need the Authorization header, so they are fetched as blobs and shown via object URLs.
