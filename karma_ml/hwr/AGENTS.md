@@ -13,6 +13,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - `karma.paths`; optional model runtimes imported lazily.
 
 ## Invariants
+- `TexTellerLines.read` joins a fraction's top and bottom only when a pen-drawn bar lies between them; `_merge_lines` itself is unchanged because the booklet pipeline uses it.
 - Resolve models via `karma/paths.py`; never place weights here.
 
 ## Test

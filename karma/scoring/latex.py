@@ -7,10 +7,11 @@ referred to a teacher instead of being guessed. Student content (and the OCR's r
 Accepted: digits and decimals, single letters (a run such as 2ab becomes 2a*b), + - = ( ) * /,
 \\times \\cdot -> *, \\div -> /, \\frac/\\dfrac/\\tfrac{a}{b} -> ((a)/(b)), \\sqrt{a} -> sqrt(a),
 ^{e} / ^d -> ^(e) / ^d, digit-only subscripts (x_{2} -> x_2), unicode − × ÷ · √.
-Refused: digits across a brace (1{2}), a spacing command other than \\, between digits, digit \\cdot digit,
+A raised dot between two digits is a decimal point (10 \\cdot 5 -> 10.5), as it is written by hand.
+Refused: digits across a brace (1{2}), a spacing command other than \\, between digits, a second raised dot (1\\cdot 2\\cdot 3),
 unbraced multi-digit \\sqrt 16.
 Dropped: $ $$ \\[ \\] \\( \\) wrappers, \\left \\right, spacing (\\, \\; \\: \\! \\  \\quad \\qquad ~),
-grouping braces, a leading \\therefore or \\Rightarrow, one trailing full stop.
+grouping braces, a leading \\therefore or \\Rightarrow, one trailing full stop (also before a closing brace).
 """
 from __future__ import annotations
 
@@ -149,6 +150,8 @@ class _Walk:
                     raise Unsupported("only round brackets are checked")
             elif tok in _LEADERS and not out:
                 pass
+            elif tok == "." and closing and self.peek() == closing:
+                pass                                     # a full stop after the last number: \frac{125}{4.}
             elif tok == "}":
                 raise Unsupported("unbalanced braces")
             else:
@@ -175,6 +178,9 @@ class _Walk:
             elif j < len(self.t) and self.t[j] == "." and "." not in s and j + 1 < len(self.t) \
                     and _digit(self.t[j + 1]):
                 s += "."
+            elif j + 1 < len(self.t) and self.t[j] in (r"\cdot", "·") and "." not in s and _digit(
+                    self.t[j + 1].strip() or (self.t[j + 2] if j + 2 < len(self.t) else "")):
+                s += "."                                                   # 10·5 is how 10.5 is written by hand
             elif j < len(self.t) and self.t[j] == "," and j + 1 < len(self.t) and _digit(self.t[j + 1]):
                 raise Unsupported("thousands separators are not checked")
             else:
