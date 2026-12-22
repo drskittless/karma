@@ -145,7 +145,7 @@ export default function TryQuestionPage() {
                 <Button type="button" tone="secondary" onClick={() => change({ ...form, steps: [...form.steps, { description: "", marks: "1", accepted: "" }] })}>Add a step</Button>
               )}
               <Field label="Photo of the answer (PNG or JPEG, up to 20 MB)">
-                <input type="file" accept="image/png,image/jpeg" className="block w-full text-sm" onChange={(e) => pickPhoto(e.target.files?.[0] ?? null)} />
+                <input type="file" accept="image/png,image/jpeg" className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-solid file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-slate-800" onChange={(e) => pickPhoto(e.target.files?.[0] ?? null)} />
               </Field>
               {preview && <img src={preview} alt="The answer to be marked" className="max-h-80 rounded border border-slate-200" />}
               {!total && <p className="text-sm text-rose-700">Write marks as 2, 0.5 or 1/2.</p>}
@@ -160,8 +160,11 @@ export default function TryQuestionPage() {
   );
 }
 
+// The maths reader wraps every line in \[ … \]; the marks are noise for a teacher.
+const plain = (text: string) => text.replace(/^\s*\\\[\s*|\s*\\\]\s*$/g, "");
+
 function Result({ r, steps }: { r: TryResult; steps: StepForm[] }) {
-  const auto = r.route === "auto";
+  const auto = r.route === "auto", showMarks = auto || !!r.suggested_marks;
   return (
     <div className="space-y-4 text-sm">
       <div className="flex flex-wrap items-center gap-3">
@@ -173,13 +176,13 @@ function Result({ r, steps }: { r: TryResult; steps: StepForm[] }) {
       <p className="text-slate-700">{r.reason}</p>
       {r.steps.length > 0 && (
         <table className="w-full text-left">
-          <thead><tr className="border-b border-slate-200 text-slate-500"><th className="py-1 font-medium">Step</th><th className="font-medium">{auto ? "Marks" : "Suggested"}</th><th className="font-medium">What was found</th></tr></thead>
+          <thead><tr className="border-b border-slate-200 text-slate-500"><th className="py-1 pr-3 font-medium">Step</th>{showMarks && <th className="pr-3 font-medium">{auto ? "Marks" : "Suggested"}</th>}<th className="font-medium">What was found</th></tr></thead>
           <tbody>
             {r.steps.map((s) => (
               <tr key={s.step} className="border-b border-slate-100 align-top">
-                <td className="py-1.5 pr-2">{steps[Number(s.step.slice(1)) - 1]?.description ?? s.step}</td>
-                <td className="pr-2">{(auto ? s.awarded : s.suggested) ?? "—"}</td>
-                <td className="break-all">{s.evidence_text}</td>
+                <td className="py-1.5 pr-3">{steps[Number(s.step.slice(1)) - 1]?.description ?? s.step}</td>
+                {showMarks && <td className="py-1.5 pr-3">{auto ? s.awarded : s.suggested}</td>}
+                <td className="break-all py-1.5">{s.evidence_text}</td>
               </tr>
             ))}
           </tbody>
@@ -189,7 +192,7 @@ function Result({ r, steps }: { r: TryResult; steps: StepForm[] }) {
         <h3 className="mb-1 font-medium text-slate-800">What KARMA read</h3>
         {r.lines_read.length === 0 ? <p className="text-slate-500">Nothing could be read.</p> : (
           <ol className="space-y-1">
-            {r.lines_read.map((l, i) => <li key={i} className="flex justify-between gap-3"><code className="break-all">{l.text}</code><span className="shrink-0 text-slate-500">{pct(Math.floor(l.confidence * 1000) / 10)}</span></li>)}
+            {r.lines_read.map((l, i) => <li key={i} className="flex justify-between gap-3"><code className="break-all">{plain(l.text)}</code><span className="shrink-0 text-slate-500">{pct(Math.floor(l.confidence * 1000) / 10)}</span></li>)}
           </ol>
         )}
       </div>

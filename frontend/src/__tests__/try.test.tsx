@@ -61,9 +61,10 @@ describe("Try one question", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("another answer is being marked");
   });
   it("shows student text as text, not as HTML", async () => {
-    await open("teacher", { ...auto, lines_read: [{ text: "<img src=x>", confidence: 0.5 }] });
+    await open("teacher", { ...auto, lines_read: [{ text: "<img src=x>", confidence: 0.5 }, { text: "\\[=17.5m\\]", confidence: 0.9 }] });
     await mark();
     expect(await screen.findByText("<img src=x>")).toBeInTheDocument();
+    expect(screen.getByText("=17.5m")).toBeInTheDocument();
   });
   it("is closed to scanners", async () => {
     await open("scanner");
