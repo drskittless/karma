@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from karma.access import Role
 from karma.export import format_marks
 from karma.marking.totals import compute
+from karma.marking.workspace import AUTO_MARK_ACTOR
 from karma_web import processing, schemes_io
 from karma_web.db import (Booklet, Document, DocumentPage, Exam, ExamAssignment, ExportRow, Operation, QuestionRemark,
                           Region, RegionSuggestion, RescanRequest, SchemeRow, Transcription, User)
@@ -220,6 +221,26 @@ def _result(st: BookletState) -> dict:
                           for q, v in r.questions.items()}}
 
 
+def _automation(st: BookletState, result: dict) -> dict:
+    questions = {}
+    for op in reversed(st.auto_mark_ops.values()):
+        qid, option_id = op["question_id"], op["option_id"]
+        if op["route"] != "auto" or qid in questions or result["questions"][qid]["option_id"] != option_id:
+            continue
+        active_steps = []
+        for award in op["result"]["steps"]:
+            mark = st.ws.marks.get((qid, option_id, award["step_id"]))
+            if mark and mark.examiner == AUTO_MARK_ACTOR:
+                active_steps.append({k: award[k] for k in ("step_id", "evidence", "awarded")})
+        if active_steps:
+            questions[qid] = {"reason": op["reason"], "steps": active_steps}
+
+    op_ids = st.auto_mark_ops.keys()
+    times = [e.data["service_ms"] for e in st.audit.entries
+             if e.action == "auto_mark_recorded" and e.data.get("op_id") in op_ids and "service_ms" in e.data]
+    return {"questions": questions, "service_ms": sum(times) if times else None, "timed_runs": len(times)}
+
+
 def _workspace(s: Session, st: BookletState) -> dict:
     ws = st.ws
     regs = s.scalars(select(Region).where(Region.booklet_id == st.booklet.id).order_by(Region.id)).all()
@@ -236,6 +257,7 @@ def _workspace(s: Session, st: BookletState) -> dict:
             "transcription": confirmed.text if confirmed else None,
             "machine_reading": {"text": machine.text, "confidence": machine.confidence,
                                 "model": machine.source[6:]} if machine else None})
+    result = _result(st)
     return {"booklet": _booklet_state(s, st), "scheme": st.scheme_row.doc, "scheme_id": st.scheme_row.id,
             "reference_documents": _ref_docs(s, st.exam.id),
             "scheme_fingerprint": st.scheme.fingerprint,
@@ -246,7 +268,7 @@ def _workspace(s: Session, st: BookletState) -> dict:
             "invalidated": [{"question_id": m.question_id, "option_id": m.option_id, "step_id": m.step_id,
                              "decision": m.decision.value} for m in ws.invalidated],
             "attempted": ws.attempted, "referred": ws.referred, "adjudicated": ws.adjudicated, "not_counted": ws.not_counted, "blank_confirmed": sorted(ws.blank_confirmed),
-            "regions": region_out, "result": _result(st),
+            "regions": region_out, "result": result, "automation": _automation(st, result),
             "auto_mark": st.exam.auto_mark,
             "machine_marks": ("visible as suggestions only; they never change marks" if st.exam.ai_suggestions
                               else "AI suggestions are not enabled for this examination"),

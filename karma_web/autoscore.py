@@ -27,6 +27,7 @@ import io
 import json
 import re
 from dataclasses import asdict, fields
+from time import perf_counter_ns
 from uuid import uuid4
 
 from PIL import Image
@@ -82,7 +83,7 @@ def _auto_context(s, st, region):
                 unread=any(key not in views for key in current))
 
 
-def _review_result(s, scheme, ctx):
+def _review_result(s, scheme, ctx, timing):
     """Return the result for replay and either all step decisions or a teacher referral."""
     result_data = None
     if ctx["multiple"]:
@@ -114,10 +115,13 @@ def _review_result(s, scheme, ctx):
         return None, [], f"Could not prepare answer ({type(exc).__name__})"
     finally:
         s.rollback()                               # no read transaction is held during inference
+    started = perf_counter_ns()
     try:
         result = marking_service.mark(req)
     except Exception as exc:
         return None, [], f"Marking service failed ({type(exc).__name__})"
+    finally:
+        timing["service_ms"] = (perf_counter_ns() - started) / 1_000_000
     try:
         validate_result(req, result)
         if result.route not in ("auto", "teacher"):
@@ -157,7 +161,8 @@ def mark_confirmed_region(s, booklet, region_id):
         st = load(s, booklet)
         if (ctx := _auto_context(s, st, region)) is None:
             return
-    result, decisions, reason = _review_result(s, st.scheme, ctx)
+    timing = {}
+    result, decisions, reason = _review_result(s, st.scheme, ctx, timing)
     with WRITE_LOCK:
         s.rollback()
         s.expire_all()
@@ -167,7 +172,7 @@ def mark_confirmed_region(s, booklet, region_id):
         execute(s, booklet, "ws_auto_mark", {
             **ctx, "op_id": uuid4().hex, "route": "auto" if decisions else "teacher", "reason": reason,
             "result": result, "decisions": decisions,
-        }, AUTO_MARK_ACTOR)
+        }, AUTO_MARK_ACTOR, **timing)
 
 
 def maths_version(model: str) -> str:

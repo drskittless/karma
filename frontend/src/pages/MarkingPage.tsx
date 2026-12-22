@@ -26,6 +26,8 @@ export default function MarkingPage() {
   const [goto, setGoto] = useState<number | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
+  const [referredOnly, setReferredOnly] = useState(false);
+  const referralFilter = useRef<HTMLInputElement>(null);
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
 
   const load = useCallback(async () => {
@@ -58,15 +60,32 @@ export default function MarkingPage() {
   if (!ws || !qid) return <ErrorBanner error={error} />;
   const reading = curPage && booklet.doc?.page_details.find((p) => p.page_no === curPage.page_no && p.revision === curPage.revision);
   const openSugs = sugs.filter((s) => s.status === "open");
-  const q = ws.scheme.questions.find((x) => x.id === qid)!;
+  const qs = ws.scheme.questions;
+  const referred = qs.filter((x) => ws.result.questions[x.id].state === "referred");
+  const queue = referredOnly ? referred : qs;
+  const inQueue = (item: { question_id: string }) => queue.some((x) => x.id === item.question_id);
+  const q = queue.find((x) => x.id === qid) ?? queue[0] ?? qs[0];
   const pages: Page[] = ws.booklet.pages.filter((p) => p.current).sort((a, b) => a.page_no - b.page_no);
   const canMark = can(user, "mark");
-  const qs = ws.scheme.questions;
-  const qi = qs.findIndex((x) => x.id === qid);
-  const go = (d: number) => { const n = qs[qi + d]; if (n) { setQid(n.id); setOptionForDraw(n.options[0].id); setDraw(false); } };
+  const qi = queue.indexOf(q);
+  const selectQuestion = (questionId: string, optionId?: string) => {
+    setQid(questionId);
+    setOptionForDraw(optionId ?? qs.find((x) => x.id === questionId)?.options[0].id ?? "");
+    setDraw(false);
+    setSel(null);
+  };
+  const go = (d: number) => { const n = queue[qi + d]; if (n) selectQuestion(n.id); };
+  const drawOption = q.id === qid ? optionForDraw : q.options[0].id;
   const states = Object.values(ws.result.questions);
   const done = states.filter((r) => ["marked", "confirmed_blank", "excluded_by_choice"].includes(r.state)).length;
-  const flagged = states.filter((r) => r.state === "referred").length;
+  const marked = states.filter((r) => r.state === "marked");
+  const auto = ws.automation.questions;
+  const isFullyAuto = (x: typeof q) => ws.result.questions[x.id].state === "marked" && !!auto[x.id]
+    && auto[x.id].steps.length === x.options.find((opt) => opt.id === ws.result.questions[x.id].option_id)?.steps.length;
+  const fullyAuto = qs.filter(isFullyAuto).length;
+  const mixed = marked.filter((r) => auto[r.question_id]).length - fullyAuto;
+  const evidence = auto[q.id];
+  const { service_ms, timed_runs } = ws.automation;
   const pct = qs.length ? Math.round((done / qs.length) * 100) : 0;
   const nextStep = (d: "award" | "no_award") => {
     const r = ws.result.questions[q.id];
@@ -85,6 +104,7 @@ export default function MarkingPage() {
   keyRef.current = (e: KeyboardEvent) => {
     const tag = (e.target as HTMLElement)?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (queue.length === 0) return;
     if (e.key === "n" || e.key === "]") go(1);
     else if (e.key === "p" || e.key === "[") go(-1);
     else if (canMark && e.key === "a") nextStep("award");
@@ -95,7 +115,7 @@ export default function MarkingPage() {
 
   const drawn = (page: Page, b: DrawnBox) => {
     setDraw(false);
-    act(() => api.addRegion(id, { page_no: page.page_no, revision: page.revision, ...b, question_id: q.id, option_id: optionForDraw, expected_revision: ws.revisions[q.id] }));
+    act(() => api.addRegion(id, { page_no: page.page_no, revision: page.revision, ...b, question_id: q.id, option_id: drawOption, expected_revision: ws.revisions[q.id] }));
   };
   const signoff = async () => {
     if (!confirm("Finalise and submit this evaluation? The server recalculates the total from your decisions; the administrator then publishes it.")) return;
@@ -118,21 +138,40 @@ export default function MarkingPage() {
       </div>
       <div className="rounded-lg border border-slate-200 bg-white px-3 py-2" data-testid="progress">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-700">
-          <span>Questions <b>{qs.length}</b></span><span>Evaluated <b>{done}</b></span><span>Pending <b>{qs.length - done - flagged}</b></span>
-          <span className={flagged ? "text-amber-700" : ""}>Flagged <b>{flagged}</b></span>
+          <span>Questions <b>{qs.length}</b></span><span>Evaluated <b>{done}</b></span><span>Pending <b>{qs.length - done - referred.length}</b></span>
+          <label className="inline-flex items-center gap-1.5 font-medium text-slate-800">
+            <input ref={referralFilter} type="checkbox" checked={referredOnly} onChange={(e) => {
+              setReferredOnly(e.target.checked);
+              setDraw(false);
+              setSel(null);
+              setTab("scheme");
+            }} />
+            Referred only ({referred.length})
+          </label>
           <span>Current total <b>{ws.result.total}</b> / {ws.result.max_total}</span>
           <span>Status <b>{ws.result.unresolved.length ? "in progress" : "ready to finalise"}</b></span>
           <span className="ml-auto flex gap-1">
             <Button tone="secondary" disabled={qi <= 0} onClick={() => go(-1)}>‹ Previous</Button>
-            <Button tone="secondary" disabled={qi >= qs.length - 1} onClick={() => go(1)}>Save & next ›</Button>
-            {can(user, "request_rescan") && <Button tone="ghost" onClick={requestRescan} title="Ask the scanner to rescan the page shown on the left">Request rescan of this page</Button>}
+            <Button tone="secondary" disabled={qi < 0 || qi >= queue.length - 1} onClick={() => go(1)}>Save & next ›</Button>
+            {can(user, "request_rescan") && <Button tone="ghost" disabled={!queue.length} onClick={requestRescan} title="Ask the scanner to rescan the page shown on the left">Request rescan of this page</Button>}
           </span>
         </div>
         <div className="mt-1 h-1.5 overflow-hidden rounded bg-slate-200"><div className="h-full bg-emerald-600" style={{ width: `${pct}%` }} /></div>
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700" aria-label="Booklet auto-mark summary">
+          <span>Fully AI-marked <b>{fullyAuto} of {qs.length} questions</b></span>
+          <span>Mixed AI and teacher <b>{mixed}</b></span>
+          <span>Teacher-marked <b>{marked.length - fullyAuto - mixed}</b></span>
+          <span>Recorded auto-mark compute <b>{service_ms === null ? "Unavailable" : `${(service_ms / 1000).toPrecision(3)} s · ${timed_runs} run${timed_runs === 1 ? "" : "s"}`}</b></span>
+        </div>
         {help && <p className="mt-1 text-xs text-slate-600">Keys: <b>N</b> or <b>]</b> next question · <b>P</b> or <b>[</b> previous · <b>A</b> award next undecided step · <b>X</b> no award for next undecided step · <b>D</b> draw answer region · <b>?</b> show/hide. Keys are ignored while you type.</p>}
       </div>
       <ErrorBanner error={error} onClose={() => setError(null)} />
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
+      {queue.length === 0 ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white p-4 text-sm">
+          <p role="status">No questions are currently referred.</p>
+          <Button tone="secondary" onClick={() => { setReferredOnly(false); referralFilter.current?.focus(); }}>Show all questions</Button>
+        </div>
+      ) : <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
         {/* Left: student answer booklet */}
         <section className="flex h-[85vh] min-h-[520px] flex-col xl:h-auto xl:min-h-0 rounded-lg border border-slate-200 bg-white p-3">
           <div className="mb-2 flex items-center justify-between">
@@ -140,7 +179,7 @@ export default function MarkingPage() {
             {canMark && (
               <div className="flex items-center gap-2 text-xs">
                 {q.options.length > 1 && (
-                  <select aria-label="Option for region" className="rounded border border-slate-300 px-1 py-0.5" value={optionForDraw} onChange={(e) => setOptionForDraw(e.target.value)}>
+                  <select aria-label="Option for region" className="rounded border border-slate-300 px-1 py-0.5" value={drawOption} onChange={(e) => { setQid(q.id); setOptionForDraw(e.target.value); }}>
                     {q.options.map((o) => <option key={o.id} value={o.id}>option {o.id}</option>)}
                   </select>
                 )}
@@ -149,9 +188,10 @@ export default function MarkingPage() {
             )}
           </div>
           <div className="min-h-0 flex-1">
-            <PageViewer pages={pages} regions={ws.regions} activeQuestion={q.id} drawEnabled={draw} onDrawn={drawn}
-              onSelectRegion={(r) => { setQid(r.question_id); setOptionForDraw(r.option_id); }}
-              suggestions={sugs} onSelectSuggestion={(s) => { setSel(s); setQid(s.question_id); }} onPageChange={setCurPage} goto={goto} thumbnails
+            <PageViewer pages={pages} regions={referredOnly ? ws.regions.filter(inQueue) : ws.regions} activeQuestion={q.id} drawEnabled={draw} onDrawn={drawn}
+              onSelectRegion={(r) => selectQuestion(r.question_id, r.option_id)}
+              suggestions={referredOnly ? sugs.filter(inQueue) : sugs}
+              onSelectSuggestion={(s) => { selectQuestion(s.question_id); setSel(s); }} onPageChange={setCurPage} goto={goto} thumbnails
               onRotate={canMark ? async (p, deg) => { try { await api.rotatePage(id, p.page_no, p.revision, deg); await load(); } catch (e) { setError((e as Error).message); } } : undefined} />
           </div>
           {sel && canMark && (
@@ -189,10 +229,10 @@ export default function MarkingPage() {
           {tab === "qp" && <div className="min-h-0 flex-1"><DocumentPages docId={ws.reference_documents?.question_paper?.doc_id} empty="No question paper uploaded for this exam." /></div>}
           {tab === "scheme" && <>
           <div className="mb-3 flex flex-wrap gap-1">
-            {ws.scheme.questions.map((x) => {
+            {queue.map((x) => {
               const st = ws.result.questions[x.id].state;
-              return <button key={x.id} onClick={() => { setQid(x.id); setOptionForDraw(x.options[0].id); setDraw(false); }}
-                className={`rounded border px-2 py-1 text-xs font-medium ${x.id === qid ? "border-indigo-600 ring-2 ring-indigo-200" : "border-slate-200"} ${STATE_STYLE[st]}`}>{x.id}</button>;
+              return <button key={x.id} aria-current={x.id === q.id ? "true" : undefined} onClick={() => selectQuestion(x.id)}
+                className={`rounded border px-2 py-1 text-xs font-medium ${x.id === q.id ? "border-indigo-600 ring-2 ring-indigo-200" : "border-slate-200"} ${STATE_STYLE[st]}`}>{x.id}</button>;
             })}
           </div>
           <div className="min-h-0 flex-1 space-y-3 overflow-auto text-sm">
@@ -221,9 +261,20 @@ export default function MarkingPage() {
 
         {/* Right: evaluation */}
         <section className="max-h-[85vh] min-h-[480px] overflow-auto xl:max-h-none xl:min-h-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
+          {evidence && (
+            <details key={q.id} className="mb-3 rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-sm text-indigo-950">
+              <summary className="cursor-pointer font-semibold">{isFullyAuto(q) ? "AI-marked" : "AI decisions on some steps"}</summary>
+              <p className="mt-2 break-words">{evidence.reason}</p>
+              <ul className="mt-2 space-y-1">
+                {evidence.steps.map((step) => (
+                  <li key={step.step_id} className="break-words"><b>{step.step_id} · {marks(step.awarded)} marks</b> · {step.evidence || "No evidence text recorded"}</li>
+                ))}
+              </ul>
+            </details>
+          )}
           <EvaluationPanel ws={ws} question={q} canMark={canMark} canAdjudicate={can(user, "adjudicate")} canRead={hwr} canAi={can(user, "initiate_ai")} onAct={act} onSignoff={signoff} />
         </section>
-      </div>
+      </div>}
     </div>
   );
 }

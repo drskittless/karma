@@ -74,9 +74,10 @@ class BookletState:
     ws: Workspace | None = None
     last_seq: int = 0
     _session: Session | None = field(default=None, repr=False)
+    auto_mark_ops: dict[str, dict] = field(default_factory=dict)
 
     # ---- one entry point for every command, used for replay and for live commands ------------------
-    def apply(self, kind: str, a: dict, actor: str) -> Any:
+    def apply(self, kind: str, a: dict, actor: str, *, service_ms: float | None = None) -> Any:
         cap = self.capture
         if kind == "page_add":
             return cap.add(PageRevision(**a))
@@ -113,7 +114,9 @@ class BookletState:
                     step_op = f"{op_id}:{index}" if index else op_id
                     revision = ws.record(step_op, qid, a["option_id"], step_id, Decision(decision),
                                          _evidence(a["evidence"]), AUTO_MARK_ACTOR, revision, a["reason"])
-            self.audit.append(AUTO_MARK_ACTOR, "auto_mark_recorded", booklet_id=self.booklet.booklet_id, **a)
+            self.auto_mark_ops[op_id] = a
+            timing = {"service_ms": service_ms} if service_ms is not None else {}
+            self.audit.append(AUTO_MARK_ACTOR, "auto_mark_recorded", booklet_id=self.booklet.booklet_id, **a, **timing)
             return revision
         if kind == "ws_auto_invalidate":
             return ws.invalidate_auto_marks(a["op_id"], a["question_id"], a["reason"], a["expected_revision"])
@@ -152,7 +155,8 @@ def load(session: Session, booklet: Booklet) -> BookletState:
     return st
 
 
-def execute(session: Session, booklet: Booklet, kind: str, args: dict, actor: str) -> tuple[BookletState, Any]:
+def execute(session: Session, booklet: Booklet, kind: str, args: dict, actor: str,
+            *, service_ms: float | None = None) -> tuple[BookletState, Any]:
     """Apply one command and commit. On success the command is stored; audit entries (including 'blocked'
     records written by a refused command) are persisted either way. A repeated op_id is acknowledged by the
     core without a second effect and is not stored again."""
@@ -162,7 +166,7 @@ def execute(session: Session, booklet: Booklet, kind: str, args: dict, actor: st
             raise ExamClosed(f"exam {st.exam.set_id} is closed: an administrator must reopen it first")
         repeat = kind.startswith("ws_") and st.ws is not None and st.ws.acknowledged(args.get("op_id", ""))
         try:
-            result = st.apply(kind, args, actor)
+            result = st.apply(kind, args, actor, service_ms=service_ms)
         except Exception:
             st.audit.flush()
             session.commit()
