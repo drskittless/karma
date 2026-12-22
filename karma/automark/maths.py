@@ -147,7 +147,7 @@ class MathsMarker:
         t1 = time.perf_counter()
         model = f"{MODEL}+{source}" if source else MODEL
         ms = lambda a, b: int((b - a) * 1000)
-        if reason or not lines or len(lines) > self.max_lines or not any(_parses(t) for t, *_ in lines):
+        if reason or not lines or len(lines) > self.max_lines or not any(_parses(t.removeprefix("=")) for t, *_ in lines):
             return self._teacher(req, reason or "answer not readable as checkable maths", model,
                                  timings={"read": ms(t0, t1), "check": 0, "total": ms(t0, t1)})
         awards, status = self._check(req, lines)

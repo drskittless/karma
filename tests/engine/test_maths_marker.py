@@ -169,6 +169,11 @@ def test_working_that_disagrees_with_the_final_answer_goes_to_teacher(text):
     assert_teacher(run(request([step(accepted=("5",))], answer_text=text)))
 
 
+def test_an_answer_whose_lines_all_start_with_equals_is_readable():
+    result = run(request([step(accepted=("23/120",))], answer_text="= 23/120"))
+    assert result.route == "auto" and result.marks == 1
+
+
 def test_a_tiny_difference_is_still_a_contradiction():
     assert_teacher(run(request([step(accepted=("0.001",))], answer_text="x^12=0\nx=0.001")))
 
