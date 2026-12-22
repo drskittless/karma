@@ -155,7 +155,14 @@ def test_later_words_without_a_number_are_ignored_only_when_read_clearly():
     assert_teacher(run(image, FakeReader([line("59(2)=118"), line("hence proved", conf=0.6)])))
 
 
-@pytest.mark.parametrize("text", ["x=5", "2x=10\nx=5", "2x+3=13\n2x=10\nx=10/2=5", "x^2=25\nx=5", "2x=10\nx=5\nans 5"])
+def test_a_quadratic_needs_every_root_to_be_accepted():
+    both = [step("r1", 1, ("5",)), step("r2", 1, ("6",))]
+    assert run(request(both, 2, answer_text="x^2-11x+30=0\nx=5\nx=6")).route == "auto"
+    assert_teacher(run(request(both, 2, answer_text="x^2-11x+30=0\nx=5")))
+    assert_teacher(run(request(both, 2, answer_text="(x-5)(x-7)=0\nx=5\nx=6")))
+
+
+@pytest.mark.parametrize("text", ["x=5", "2x=10\nx=5", "2x+3=13\n2x=10\nx=10/2=5", "x^2-10x+25=0\nx=5", "2x=10\nx=5\nans 5"])
 def test_working_that_the_final_answer_satisfies_stays_auto(text):
     result = run(request([step(accepted=("5",))], answer_text=text))
     assert result.route == "auto" and result.marks == 1
@@ -164,7 +171,7 @@ def test_working_that_the_final_answer_satisfies_stays_auto(text):
 @pytest.mark.parametrize("text", [
     "2x=12\nx=5", "2x=10\nx=6", "2x=10\nx=5\nx=6", "x=5\n2x=12", "x=6\nx=5", "2x=10\nx=5\ny=6", "2x=10\nx=5\n6", "2x=10",
     "x^2=25\nx=5\nx=-5", "x=5\nx=y+1", "2x=10=12\nx=5", "2x=10\nx=5\n5 cm", "x=5\n2x+1=11", "x=5\nx+1=6",
-    "x=5\nx^2=25", "x=5\n2x=10", "x+y=9\nx=5\ny=3", "1/(x-5)=2/(x-5)\nx=5"])
+    "x=5\nx^2=25", "x=5\n2x=10", "x+y=9\nx=5\ny=3", "x^2=25\nx=5", "(x-5)(x-7)=0\nx=5", "x^3=125\nx=5", "x=x\nx=5", "1/(x-5)=2/(x-5)\nx=5"])
 def test_working_that_disagrees_with_the_final_answer_goes_to_teacher(text):
     assert_teacher(run(request([step(accepted=("5",))], answer_text=text)))
 

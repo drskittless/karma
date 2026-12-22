@@ -5,6 +5,8 @@ import re
 import time
 from fractions import Fraction
 
+import sympy as sp
+
 from karma.contracts.marking import MarkRequest, MarkResult, StepAward
 from karma.scoring import maths
 from karma.scoring.latex import try_linear
@@ -80,6 +82,26 @@ def _agrees(line: str, solution) -> bool | None:
         return all(a == b if a.is_Rational and b.is_Rational else maths.equal(a, b) for a, b in zip(parts, parts[1:]))
     except Exception:
         return None
+
+
+def _only_accepted(line: str, symbol, accepted) -> bool:
+    """Is every real solution of this equation an accepted value? `(x-5)*(x-7) = 0` before `x = 5` may be wrong
+    working or a lost root, so it is not proof of 5. Equations above degree 2 are left to the teacher."""
+    try:
+        values = [maths.parse_chain(v)[-1].value for v in accepted]
+        parts, seen = [p.value for p in maths.parse_chain(line)], False
+        for a, b in zip(parts, parts[1:]):
+            poly = sp.Poly(sp.numer(sp.together(a - b)), symbol)
+            if poly.is_zero:                    # the same thing written twice
+                continue
+            seen = True
+            if poly.degree() > 2:
+                return False
+            if any(r.is_real is not False and not any(maths.equal(r, v) for v in values) for r in sp.roots(poly)):
+                return False
+        return seen
+    except Exception:
+        return False
 
 
 def _box(box):
@@ -210,7 +232,8 @@ class MathsMarker:
                     if not mine & theirs:
                         return False
                     # 2x = 10 before x = 5 is working; 2x = 12 before x = 5 is a contradiction
-                    return not (_agrees(lines[j][0], solution) and lines[j][1] >= self.threshold)
+                    return not (_agrees(lines[j][0], solution) and lines[j][1] >= self.threshold
+                                and _only_accepted(lines[j][0], solution[0], {v for t in steps for v in t.accepted}))
 
                 def unknown(j):             # a later line nobody can check that may state another final answer
                     if j <= first or explained[j] or unexplained[j]:
