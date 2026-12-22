@@ -4,7 +4,7 @@
 - **Demo C:** a per-question marking service. Input is the question, the marking scheme and a handwritten answer. Output is marks, confidence, route (auto or teacher), evidence and reason.
 - **Demo A:** a maths booklet where the AI sets marks it is confident about and teachers mark the rest.
 - **Accuracy bar (K5):** on auto-marked items, the AI mark is within ±10% of the question's max marks (rounded up to 0.5) on ≥95% of items.
-- **Constraints:** local CPU models only (K6). Subjects are Class 10 Maths, Science as the theory subject, and English, all from handwritten scans (K7). Ground truth covers Maths and Science only (K25).
+- **Constraints:** local CPU models only (K6). Subjects are Class 10 Maths, Science as the theory subject, and English, all from handwritten scans (K7). Ground truth covers Maths and Science only (K26).
 
 The lanes have disjoint write ownership. They meet through the frozen API in `karma/contracts/`; Lane B may import Lane A APIs listed below but must not edit them. Cross-lane tests and fixtures are integrator-owned. The integrator freezes the contract and `SchemeAdapter` before day 1. Until Lane A's real marker lands, Lane B builds against `FakeMarkingService`.
 
@@ -102,44 +102,60 @@ class MarkingService(Protocol):
 
 ### Ground-truth format (integrator writes; Lane A reads; stored only in `KARMA_DATA/groundtruth/`, never in git)
 
-`<set_id>/scheme.json` uses the app's scheme JSON. `<set_id>/marks.csv` has these columns:
+Ground truth is a set of plain data packages (K26). A package is one question paper, its marking scheme, some answer scripts and the marks for each script. Nobody is named: not the students, the writers or the people who marked.
 
 ```
-set_id, question_id, part, max_marks, marker, mark, step_marks_json, page, notes
+packages/<package>/
+  package.json                          {"subject": "maths"} or {"subject": "theory"} (Science)
+  question_paper.pdf
+  scheme.json                           the app's scheme JSON
+  marks.csv
+  regions.json
+  scripts/<script>.pdf                  one PDF per answer script
+  transcripts/<script>/<question_id>.txt    optional
 ```
 
-**Main marker.** `marks.csv` holds real marker names, never `primary`. The main marker of each paper is fixed:
+- `<package>` and `<script>` are codes made of letters, digits, `-` and `_`, such as `maths-30-2-1` and `S01`. A script code never contains a name or a roll number.
+- Subjects are Class 10 Maths and Science. There is no English, so English answers go to a teacher.
 
-| Paper | Main marker | Used for |
+**`marks.csv`** has one row per script, question and part, with one reference mark:
+
+```
+script, question_id, part, max_marks, mark, step_marks_json, page, notes
+```
+
+| Answer | `mark` | `notes` |
 |---|---|---|
-| `cbse-30-2-1-W1` | Kshitij | calibration |
-| `cbse-30-2-1-W2` | Parth | final test |
-| `cbse-30-2-1-W3` | Kshitij | final test |
+| Marked | the mark, such as `2` or `3/2` | anything |
+| Blank | `0` | starts with `blank` |
+| Unreadable, or no agreed mark | empty | starts with `unreadable` when that is why |
 
-- Never pick the main marker by sorted order.
-- If the main marker's `mark` is empty, skip the item. Never fall back to the second marker's mark.
+An empty `mark` means the item is skipped and counted as skipped. It is never read as 0.
 
-**Blank and unreadable answers.** A blank answer has `mark` 0 and `notes` starting with `blank`. An unreadable answer has an empty `mark` and `notes` starting with `unreadable`.
-
-**Scans.** `<set_id>/W1.pdf` (likewise `W2.pdf`, `W3.pdf`), one PDF per paper.
-
-**`<set_id>/regions.json`** maps each answer to its place in the scan:
+**`regions.json`** maps each answer to its place in the scan:
 
 ```json
-{"Q21": [{"page": 3, "box": [0.08, 0.12, 0.95, 0.31]}]}
+{"S01": {"Q21": [{"page": 3, "box": [0.08, 0.12, 0.95, 0.31]}]}}
 ```
 
 - `page` starts at 1.
 - `box` is `x0, y0, x1, y1` as fractions of the page from 0 to 1, measured from the top left.
 - An answer can have several boxes, in reading order. Blank answers have no entry.
 
-**Science and Maths team set (GT-2, K25):**
-- `team/questions.json`: same layout as `scheme.json`, plus `"subject"` on each question: `"theory"` for Science or `"maths"`.
-- `team/answers/<question_id>/<writer>.png`. `<writer>` is a code such as `T1`, never a real name.
-- `team/marks.csv`: same columns as above, with `set_id` written as `team:<writer>`.
-- `team/transcripts/<question_id>/<writer>.txt`: the answer typed by a person, for at least 5 answers, all from calibration writers. Plain UTF-8, with line breaks and spelling mistakes kept as written. `[?]` marks illegible text and is left out of the character error rate.
+**Transcripts** are typed by a person, for at least 5 answers, all from calibration scripts. Plain UTF-8, with line breaks and spelling mistakes kept as written. `[?]` marks illegible text and is left out of the character error rate.
 
-About 30% of items are double-marked, with a different `marker`, to measure human-to-human agreement.
+**Calibration and test.** The split is by script, so all answers of one script are on the same side:
+
+```python
+share = int(hashlib.sha256(f"{package}/{script}".encode()).hexdigest()[:8], 16) / 2**32
+split = "calibration" if share < 0.4 else "test"
+```
+
+- A script never changes sides, whatever else is added later.
+- Thresholds are fitted on calibration scripts only. Test scripts are not opened until the final measurement.
+- With few scripts one side can be empty. The report then says so and gives no threshold or no result.
+
+**Agreement between people** is optional. It is reported only if a package has a second file, `marks_second.csv`, with the same columns.
 
 ## 4. Timeline (a few days)
 
@@ -147,7 +163,7 @@ About 30% of items are double-marked, with a different `marker`, to measure huma
 |---|---|---|---|
 | 0 | Repo setup; freeze contract + adapter + fake + tests; start GT-1 | Onboard, read, plan, approve | Onboard, read, plan, approve |
 | 1 | Continue GT-1; review PRs | A-1, A-2 after frozen adapter | B-1, B-2 |
-| 2 | GT-2 team set; review PRs | A-3, A-4 | B-4 migration/auto-mark after contract, B-5 |
+| 2 | GT-2 Science package; review PRs | A-3, A-4 | B-4 migration/auto-mark after contract, B-5 |
 | 3 | Merge A-2/A-4; integration support | A-5, A-6 | B-6, B-7; then X-1 after A-2 and A-4 |
 | 4 | X-2 measurement with GT; X-3 demo | X-2 results, A-7 if time | X-3 demo polish, B-3 if time |
 
@@ -157,8 +173,8 @@ The critical path is contract/adapter → B-4 → X-1 (which also waits for A-2 
 
 ### Integrator
 - **I-1:** freeze the contracts (`karma/contracts/{marking,fake}.py`, `tests/contracts/`).
-- **GT-1:** mark CBSE set *2024 Standard 30-2-1*, per question, with 30% double-marked.
-- **GT-2:** the team Class 10 Science and Maths set (about 10 questions × about 5 handwritten answers, plus marks and at least 5 typed transcripts). Formats are in section 3.
+- **GT-1:** a Class 10 Maths data package. Format in section 3.
+- **GT-2:** a Class 10 Science data package, plus at least 5 typed transcripts. Format in section 3.
 - **X-3:** demo script and rehearsal.
 
 ### Lane A: engine and evaluation
