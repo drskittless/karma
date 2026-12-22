@@ -5,7 +5,8 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
 - `test_maths_audit.py`, `test_maths_marker.py`, `test_maths_marker_contract.py`,
-  `test_maths_factory.py` (reader plumbing, no models), `test_maths_marker_models.py` (real TexTeller; needs `KARMA_RUN_MODELS=1`)
+  `test_maths_factory.py` (reader plumbing, no models), `test_maths_marker_models.py` (real TexTeller; needs `KARMA_RUN_MODELS=1`),
+  `test_prose_prompt.py` (prompt, schema, sanitising, instruction detection), `test_prose_spans.py` (quote verification)
 - `test_eval_tolerance.py`, `test_eval_thresholds.py` (eval harness: tolerance, metrics, held-out threshold selection)
 
 ## Public API

@@ -4,12 +4,14 @@ Owner: Lane A (rajatgupta8845).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- `__init__.py`, `protocols.py`, `confidence.py`, `maths.py`
+- `__init__.py`, `protocols.py`, `confidence.py`, `maths.py`, `prompt.py` (prose prompt, schema, sanitising), `spans.py` (quote verification)
 
 ## Public API
-- `protocols`: `LineReading`, `AnswerReader`, `ReaderUnavailable`.
+- `protocols`: `LineReading`, `AnswerReader`, `ReaderUnavailable`, `LLMClient`.
 - `confidence`: `DEFAULT_THRESHOLD`, `MIN_TOKEN_WEIGHT`, `line_confidence`, `question_confidence`.
 - `maths`: `MathsMarker` (a `MarkingService`), `MODEL`, `MODEL_VERSION`.
+- `prompt`: `PROMPT_VERSION`, the `MAX_*_CHARS` caps, `PromptError`, `PromptTooLong`, `INSTRUCTION_PATTERN`, `sanitise`, `label_map`, `decision_schema`, `build_prompt`, `prompt_fits`, `addressed_to_marker`.
+- `spans`: `SpanMatch`, `normalise`, `verify_quote`, `keyword_overlap`.
 
 ## Depends on
 - `karma.contracts`, `karma.scoring`. Never import `karma_ml`, `karma_web` or `research`; readers are injected through `AnswerReader`.
@@ -21,6 +23,11 @@ Agent: see `.claude/agents/` for canonical roles.
 - A line that shares a variable with the evidencing line but evidences no step's value is a contradiction and refers the step.
 - A later line that no step explains and whose final value is a number states a different final value and refers the step.
 - `confidence.py` constants are provisional (they match `karma_web/config.py` gates 0.99 and 0.90); A-5's `eval/thresholds.json` replaces them.
+- Prose prompts (A-4a):
+  - Schema and prompt never contain marks. The schema enum is the point labels `P1..Pn` (`label_map` maps back to step ids); raw ids never reach the prompt. A-4b must re-check that each label appears exactly once (`uniqueItems` is unreliable in llama.cpp grammars).
+  - Question, scheme and answer go through `sanitise` (special tokens, role markers, invisible characters removed; every remaining `<` and `>` made full-width). The answer sits last inside hash-derived tags. `build_prompt` fails closed (`PromptError`) unless the structure is exactly as built, and never truncates (`PromptTooLong`).
+  - Question mark annotations such as `(3 marks)` or `[2]` are removed. `addressed_to_marker` runs on sanitised text; spaced-out letters and look-alike letters from other scripts are not detected, so it is a pre-filter, not a defence.
+  - A quote counts only when `verify_quote` finds it in the answer and it is not mostly copied from the question. A-4b auto-awards only on `score == 1.0` (exact after normalisation); fuzzy matches (`max_edit_ratio`) may only lower confidence or route to the teacher, because one-word edits can flip the meaning (mitosis/meiosis).
 - Deterministic: the same request gives the same result (timings aside).
 
 ## Test
