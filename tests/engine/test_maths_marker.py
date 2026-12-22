@@ -125,6 +125,30 @@ def test_contradicting_line_goes_to_teacher():
     assert result.steps[0].evidence.startswith("refer")
 
 
+@pytest.mark.parametrize("text, accepted", [
+    ("59(2)=118\n120", "118"),                                   # bare later value
+    ("25*5/2-5*(5/2)^2=31.25\nh=35", "31.25"),                   # labelled later value after an unlabelled answer
+    ("h=31.25\nh=35", "31.25"),                                  # same label
+    ("59(2)=118\n=120", "118"),
+])
+def test_later_line_with_a_different_final_value_goes_to_teacher(text, accepted):
+    result = run(request([step(accepted=(accepted,))], answer_text=text))
+    assert_teacher(result)
+    assert result.steps[0].evidence.startswith("refer")
+
+
+@pytest.mark.parametrize("text", ["59(2)=118\n=118", "59(2)=118\n118", "59(2)=118\nanswer 118", "59(2)=118\nh=118"])
+def test_later_line_repeating_the_same_value_stays_auto(text):
+    result = run(request([step(accepted=("118",))], answer_text=text))
+    assert result.route == "auto" and result.marks == 1
+
+
+def test_later_line_evidencing_the_next_step_stays_auto():
+    steps = [step("S1", 1, ("118",)), step("S2", 1, ("59",), requires=("S1",))]
+    result = run(request(steps, 2, answer_text="59(2)=118\n118/2=59"))
+    assert result.route == "auto" and result.marks == 2
+
+
 def test_unrelated_extra_line_does_not_contradict():
     assert run(request(answer_text="x = 2\ny = 7")).route == "auto"
 

@@ -42,6 +42,13 @@ def _parses(line: str) -> bool:
         return False
 
 
+def _final_is_number(line: str) -> bool:
+    try:
+        return bool(maths.parse_chain(line)[-1].value.is_number)
+    except Exception:
+        return False
+
+
 def _box(box):
     ok = (isinstance(box, tuple) and len(box) == 4 and all(isinstance(v, (int, float)) for v in box)
           and 0 <= box[0] <= box[2] <= 1 and 0 <= box[1] <= box[3] <= 1)
@@ -129,6 +136,7 @@ class MathsMarker:
     def _check(self, req: MarkRequest, lines):
         """Per-step awards (full marks when evidenced; the caller zeroes them on a teacher route) and statuses."""
         steps = req.steps
+        lines = [(t[1:].strip() if t.startswith("=") else t, c, b) for t, c, b in lines]   # "=118" continues the line above
         cache = {}
 
         def verdict(i, value, method):
@@ -147,7 +155,16 @@ class MathsMarker:
             if hits:
                 conf, i, v = max(hits, key=lambda h: (h[0], -h[1]))
                 mine = _symbols(lines[i][0])
-                clash = next((j for j in range(len(lines)) if unexplained[j] and mine & _symbols(lines[j][0])), None)
+                first = min(h[1] for h in hits)
+
+                def conflicts(j):           # an unexplained line that disagrees with the evidencing line
+                    theirs = _symbols(lines[j][0])
+                    if mine & theirs:
+                        return True
+                    # a later line stating another final value: bare/numeric, or labelled when the answer was unlabelled
+                    return j > first and (not theirs or (not mine and _final_is_number(lines[j][0])))
+
+                clash = next((j for j in range(len(lines)) if unexplained[j] and conflicts(j)), None)
                 if clash is not None:
                     status[s.id], found[s.id] = _REF, (f"{lines[clash][0]} disagrees with {lines[i][0]}", 0.0, None)
                 else:
