@@ -288,3 +288,82 @@ def test_model_outside_models_dir_raises_unless_verify_off(models, tmp_path):
     outside.write_bytes(CONTENT)
     with pytest.raises(LlamaServerError, match="outside the models folder"):
         LlamaServer(model_path=outside, binary=sys.executable).start()
+
+
+# ---- no proxies, loopback only ----------------------------------------------------------------------
+
+class DummyProxy:
+    """Records every request that reaches it (GET or POST), so a leak through a system proxy is visible."""
+
+    def __init__(self):
+        self.seen = []
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _record(self):
+                owner.seen.append((self.command, self.path))
+                self.send_response(502)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_GET = do_POST = do_CONNECT = _record
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+@pytest.fixture
+def proxy(monkeypatch):
+    p = DummyProxy()
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.setenv(name, p.url)
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    yield p
+    p.close()
+
+
+def test_client_ignores_system_proxy(proxy, fake):
+    closed = f"http://127.0.0.1:{free_port()}"
+    client = LlamaClient(closed, timeout=3)
+    assert client.health() is False
+    with pytest.raises(LlmUnavailable):
+        client.complete_json("SECRET-STUDENT-TEXT", SCHEMA)
+    f = fake(['{"answer": 1}'])
+    assert LlamaClient(f.url, timeout=5).complete_json("q", SCHEMA) == {"answer": 1}
+    assert LlamaClient(f.url, timeout=5).health() is True
+    assert proxy.seen == []
+
+
+def test_server_health_check_ignores_system_proxy(proxy, fake):
+    f = fake(["{}"])
+    server = LlamaServer(model_path="m.gguf", binary="x", port=int(f.url.rsplit(":", 1)[1]), verify_model=False)
+    assert server._health_ok() is True
+    server.port = free_port()
+    assert server._health_ok() is False
+    assert proxy.seen == []
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:8080", "http://127.0.0.1", "http://localhost:8080/", "http://LOCALHOST:1",
+                                 "http://[::1]:8080"])
+def test_loopback_urls_accepted(url):
+    LlamaClient(url)
+
+
+AT = chr(64)  # built at runtime so no email-like literal sits in the source
+
+
+@pytest.mark.parametrize("url", ["http://example.com", "https://127.0.0.1", "http://127.0.0.1.evil.com", "http://user" + AT + "example.com",
+                                 "http://127.0.0.1" + AT + "example.com", "http://example.com/127.0.0.1", "http://localhost.evil.com:80",
+                                 "http://10.0.0.5:8080", "ftp://127.0.0.1", "127.0.0.1:8080", "", "http://127.0.0.1:99999"])
+def test_non_loopback_urls_rejected(url):
+    with pytest.raises(ValueError):
+        LlamaClient(url)

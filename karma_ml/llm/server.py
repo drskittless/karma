@@ -13,11 +13,11 @@ import subprocess
 import tempfile
 import time
 import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Sequence
 
 from karma import paths
+from karma_ml.llm.client import OPENER
 
 log = logging.getLogger(__name__)
 
@@ -170,7 +170,7 @@ class LlamaServer:
 
     def _health_ok(self) -> bool:
         try:
-            with urllib.request.urlopen(f"{self.base_url}/health", timeout=2) as resp:
+            with OPENER.open(f"{self.base_url}/health", timeout=2) as resp:
                 return resp.status == 200
         except (urllib.error.URLError, OSError, ValueError):
             return False

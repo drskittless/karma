@@ -24,7 +24,7 @@ The local LLM is served by `llama-server` from llama.cpp, run by `karma_ml/llm/`
 1. Download the zip from the b13599 release page and check its SHA-256 against the digest shown there.
 2. Unzip it to `<KARMA_DATA_DIR>/tools/llama.cpp` (or set `KARMA_LLAMA_CPP_DIR` to another folder holding `llama-server.exe`).
 3. Put the Qwen3-VL-4B GGUF under `<KARMA_DATA_DIR>/models/qwen3-vl-4b/` (`Qwen3VL-4B-Instruct-Q4_K_M.gguf`).
-Record the build and zip hash in a `VERSION.txt` beside the binary. The server runs on 127.0.0.1 only, CPU only, and loads no multimodal projector. Before starting, `LlamaServer` checks the GGUF's size and SHA-256 against `MANIFEST_bakeoff.tsv` (or `MANIFEST.tsv`) and refuses to start on a missing row or a mismatch.
+Record the build and zip hash in a `VERSION.txt` beside the binary. The server runs on 127.0.0.1 only, CPU only, and loads no multimodal projector. The client ignores system proxy settings and refuses any non-loopback URL. Before starting, `LlamaServer` checks the GGUF's size and SHA-256 against `MANIFEST_bakeoff.tsv` (or `MANIFEST.tsv`) and refuses to start on a missing row or a mismatch.
 
 ## Licence notes
 

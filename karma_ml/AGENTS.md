@@ -15,6 +15,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Invariants
 - CPU only, lazy imports, verify manifest hashes before loading, degrade safely when models are unavailable.
+- LLM client: system proxies are ignored (no `HTTP_PROXY` use) and `LlamaClient` accepts only loopback http URLs (127.0.0.1, [::1], localhost), so student text never leaves the machine.
 - Preserve monkeypatch points `DATA`, `MODELS_ROOT`, and `MANIFEST` used by reader tests. Thread count comes from `KARMA_HWR_THREADS`.
 
 ## Test

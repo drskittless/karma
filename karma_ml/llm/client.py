@@ -10,10 +10,15 @@ import json
 import logging
 import socket
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
 log = logging.getLogger(__name__)
+
+# Every HTTP call in karma_ml/llm goes through this opener: it ignores HTTP_PROXY/HTTPS_PROXY, so prompts never leave the machine.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
 
 
 class LlmError(RuntimeError):
@@ -76,15 +81,28 @@ def validate(value: Any, schema: dict, path: str = "$") -> str | None:
     return None
 
 
+def _require_loopback(base_url: str) -> None:
+    """Raise ValueError unless ``base_url`` is plain http to 127.0.0.1, [::1] or localhost (student data stays local)."""
+    try:
+        parts = urllib.parse.urlsplit(base_url)
+        ok = (parts.scheme == "http" and parts.hostname in _LOOPBACK_HOSTS and parts.username is None
+              and parts.password is None and parts.port != 0)
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ValueError(f"llama-server base_url must be http on 127.0.0.1, [::1] or localhost, got {base_url!r}")
+
+
 class LlamaClient:
     def __init__(self, base_url: str, timeout: float = 120.0) -> None:
+        _require_loopback(base_url)
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
 
     def health(self) -> bool:
         """True when the server answers GET /health with HTTP 200."""
         try:
-            with urllib.request.urlopen(f"{self.base_url}/health", timeout=min(self.timeout, 5.0)) as resp:
+            with OPENER.open(f"{self.base_url}/health", timeout=min(self.timeout, 5.0)) as resp:
                 return resp.status == 200
         except (urllib.error.URLError, OSError, ValueError):
             return False
@@ -114,7 +132,7 @@ class LlamaClient:
         log.info("llm completion request: prompt_chars=%d max_tokens=%d", len(prompt), max_tokens)
         log.debug("llm prompt: %s", prompt)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with OPENER.open(req, timeout=self.timeout) as resp:
                 payload = json.loads(resp.read().decode("utf-8"))
         except (socket.timeout, TimeoutError) as exc:
             raise LlmTimeout(f"no response within {self.timeout:g}s") from exc

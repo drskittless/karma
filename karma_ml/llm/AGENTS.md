@@ -14,6 +14,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - `karma.paths` (`llama_cpp_dir`, `models_dir`) and the standard library only. Never import `karma_web` or `research`.
 
 ## Invariants
+- All HTTP calls use one opener that ignores system proxies, and `LlamaClient` raises `ValueError` for any base_url that is not http on 127.0.0.1, [::1] or localhost.
 - Local CPU only (`-ngl 0`), bound to 127.0.0.1 on a free port; no cloud calls. Text only: the multimodal projector is never loaded.
 - The server process is terminated, then killed after a grace period, on close and on every exception; no orphans.
 - Constrained output uses `POST /completion` with `json_schema` at temperature 0; invalid output is retried once, then `LlmOutputError`.
