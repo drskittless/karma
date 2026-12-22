@@ -1,19 +1,123 @@
 """Opt-in AI suggestions: proposals, machine draft scores and the teacher snippet review."""
 
+import base64
+import io
 import uuid
+from fractions import Fraction
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from karma_web import autoscore, processing, schemes_io, shadow_store
+from karma.contracts import FakeMarkingService, MarkRequest, MarkingService, SchemeStep, validate_result
+from karma_web import autoscore, pdfs, processing, schemes_io, shadow_store
 from karma_web.db import Booklet, Exam, MachineScore, Region, Transcription, User
-from karma_web.deps import _404, booklet_or_404, DB, marking_state, Me, need, open_exam
-from karma_web.schemas import MachineDecideIn
+from karma_web.deps import _404, booklet_or_404, Cfg, DB, get_cfg, marking_state, Me, need, open_exam
+from karma_web.schemas import MachineDecideIn, MarkQuestionIn, MarkQuestionOut, MarkQuestionStepOut
 from karma_web.state import audited, execute, load
 from karma_web.workspace_ops import _evidence_for, create_region
 
 router = APIRouter()
+
+
+class _MarkQuestionRoute(APIRoute):
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def bounded(request: Request):
+            image_limit = get_cfg(request).max_upload_mb * 1024 * 1024
+            limit = 4 * ((image_limit + 2) // 3) + 4 * 1024 * 1024
+            total = 0
+
+            async def receive():
+                nonlocal total
+                message = await request.receive()
+                total += len(message.get("body", b""))
+                if total > limit:
+                    raise HTTPException(413, "marking request is too large")
+                return message
+
+            try:
+                return await handle(Request(request.scope, receive))
+            except RequestValidationError as exc:
+                # FastAPI's usual response includes the rejected input, which may contain the entire answer.
+                details = [{"loc": error["loc"][:-1] if error["type"] == "extra_forbidden" else error["loc"],
+                            "msg": error["msg"][:300], "type": error["type"]} for error in exc.errors()[:8]]
+                raise HTTPException(422, details) from None
+
+        return bounded
+
+
+def get_marking_service() -> MarkingService:
+    return FakeMarkingService()
+
+
+def _answer_png(encoded: str, limit: int) -> bytes:
+    if len(encoded) > 4 * ((limit + 2) // 3):
+        raise HTTPException(413, "answer image is too large")
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        raise HTTPException(422, "answer_image must be base64-encoded PNG") from None
+    if len(data) > limit:
+        raise HTTPException(413, "answer image is too large")
+    try:
+        with Image.open(io.BytesIO(data), formats=("PNG",)) as img:
+            if img.width * img.height > pdfs.MAX_IMAGE_PIXELS:
+                raise HTTPException(413, "answer image has too many pixels")
+        return pdfs.image_to_png(data)
+    except Image.DecompressionBombError:
+        raise HTTPException(413, "answer image has too many pixels") from None
+    except (OSError, SyntaxError, ValueError):
+        raise HTTPException(422, "answer_image must be a readable PNG") from None
+
+
+def _display_mark(mark: Fraction) -> str:
+    return str(mark.numerator) if mark.denominator == 1 else format(mark, ".2f")
+
+
+def mark_question(body: MarkQuestionIn, u: Me, cfg: Cfg,
+                  service: Annotated[MarkingService, Depends(get_marking_service)]) -> MarkQuestionOut:
+    """Mark one standalone answer. For example, send subject `maths`, question_id `Q1`,
+    question_text `2 + 2?`, max_marks `1`, steps `[{"id":"s1","description":"Sum","kind":"exact","marks":1,
+    "accepted":["4"]}]`, and answer_text `4`. Alternatively send answer_image as a base64 PNG.
+    Use integer, decimal-string, or fraction-string marks in the request.
+    """
+    need(u, "review_answers")
+    image = _answer_png(body.answer_image, cfg.max_upload_mb * 1024 * 1024) if body.answer_image is not None else None
+    req = MarkRequest(
+        question_id=body.question_id, subject=body.subject, question_text=body.question_text,
+        max_marks=Fraction(body.max_marks), answer_text=body.answer_text, answer_image=image,
+        option_id=body.option_id, or_group=body.or_group,
+        steps=tuple(SchemeStep(
+            id=step.id, description=step.description, marks=Fraction(step.marks), kind=step.kind,
+            accepted=tuple(step.accepted), requires=tuple(step.requires),
+            carry_forward=step.carry_forward, check_method=step.check_method,
+        ) for step in body.steps),
+    )
+    try:
+        result = service.mark(req)
+        validate_result(req, result)
+        return MarkQuestionOut(
+            question_id=result.question_id, marks=_display_mark(result.marks) if result.marks is not None else None,
+            max_marks=_display_mark(result.max_marks), confidence=result.confidence, route=result.route,
+            steps=[MarkQuestionStepOut(step=award.step_id, awarded=_display_mark(award.awarded),
+                                       evidence_text=award.evidence, confidence=award.confidence, box=award.box)
+                   for award in result.steps],
+            reason=result.reason, model=result.model, model_version=result.model_version, threshold=result.threshold,
+            timings=dict(result.timings_ms),
+        )
+    except Exception:
+        return MarkQuestionOut(question_id=req.question_id, marks=None, max_marks=_display_mark(req.max_marks),
+                               confidence=0.0, route="teacher", steps=[], reason="Marking service failed",
+                               model="", model_version="", threshold=1.0, timings={})
+
+
+router.add_api_route("/api/mark-question", mark_question, methods=["POST"], route_class_override=_MarkQuestionRoute)
 
 
 @router.get("/api/booklets/{bid}/proposals")
