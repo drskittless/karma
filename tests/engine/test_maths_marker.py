@@ -155,7 +155,14 @@ def test_later_words_without_a_number_are_ignored_only_when_read_clearly():
     assert_teacher(run(image, FakeReader([line("59(2)=118"), line("hence proved", conf=0.6)])))
 
 
-@pytest.mark.parametrize("text", ["x=5", "2x=10\nx=5", "2x+3=13\n2x=10\nx=10/2=5", "x^2=25\nx=5", "2x=10\nx=5\nans 5"])
+def test_a_quadratic_needs_every_root_to_be_accepted():
+    both = [step("r1", 1, ("5",)), step("r2", 1, ("6",))]
+    assert run(request(both, 2, answer_text="x^2-11x+30=0\nx=5\nx=6")).route == "auto"
+    assert_teacher(run(request(both, 2, answer_text="x^2-11x+30=0\nx=5")))
+    assert_teacher(run(request(both, 2, answer_text="(x-5)(x-7)=0\nx=5\nx=6")))
+
+
+@pytest.mark.parametrize("text", ["x=5", "2x=10\nx=5", "2x+3=13\n2x=10\nx=10/2=5", "x^2-10x+25=0\nx=5", "2x=10\nx=5\nans 5"])
 def test_working_that_the_final_answer_satisfies_stays_auto(text):
     result = run(request([step(accepted=("5",))], answer_text=text))
     assert result.route == "auto" and result.marks == 1
@@ -164,7 +171,7 @@ def test_working_that_the_final_answer_satisfies_stays_auto(text):
 @pytest.mark.parametrize("text", [
     "2x=12\nx=5", "2x=10\nx=6", "2x=10\nx=5\nx=6", "x=5\n2x=12", "x=6\nx=5", "2x=10\nx=5\ny=6", "2x=10\nx=5\n6", "2x=10",
     "x^2=25\nx=5\nx=-5", "x=5\nx=y+1", "2x=10=12\nx=5", "2x=10\nx=5\n5 cm", "x=5\n2x+1=11", "x=5\nx+1=6",
-    "x=5\nx^2=25", "x=5\n2x=10", "x+y=9\nx=5\ny=3", "1/(x-5)=2/(x-5)\nx=5"])
+    "x=5\nx^2=25", "x=5\n2x=10", "x+y=9\nx=5\ny=3", "x^2=25\nx=5", "(x-5)(x-7)=0\nx=5", "x^3=125\nx=5", "x=x\nx=5", "1/(x-5)=2/(x-5)\nx=5"])
 def test_working_that_disagrees_with_the_final_answer_goes_to_teacher(text):
     assert_teacher(run(request([step(accepted=("5",))], answer_text=text)))
 
@@ -289,7 +296,9 @@ def test_suggests_the_evidenced_part_when_every_step_was_checked():
 
 def test_no_suggestion_from_the_wrong_unit():
     area = [step("S1", accepted=("14 cm",)), step("S2", accepted=("616 cm^2",))]
-    assert run(request(area, 2, answer_text="r = 14 cm\nA = 616 cm"), suggest=True).marks in (None, 1)
+    assert run(request(area, 2, answer_text="r = 14 cm\nA = 616 cm"), suggest=True).marks is None
+    for unclear in ("r = 14 cm\n616", "r = 14\nA = 616 cm^2"):             # a missing unit is unclear, not a missing step
+        assert run(request(area, 2, answer_text=unclear), suggest=True).marks is None
     assert run(request(area[1:], answer_text="616 cm"), suggest=True).marks is None
 
 
@@ -380,6 +389,37 @@ def test_ordinary_ways_of_writing_a_unit_are_marked(answer):
 def test_answers_are_read_as_before_when_the_scheme_has_no_unit():
     assert run(request([step(accepted=("5",))], answer_text="\\[3km = 12\\]\n\\[k = 5\\]")).route == "teacher"
     assert run(request([step(accepted=("2*k*m",), kind="maths_expr")], answer_text="\\[2km\\]")).route == "auto"
+
+
+def test_an_equation_before_an_answer_with_a_unit_needs_every_root_accepted():
+    five = [step(accepted=("5 cm",))]
+    assert run(request(five, answer_text="2x = 10\nx = 5 cm")).route == "auto"
+    assert run(request(five, answer_text="2x = 10 m\nx = 5 cm")).route == "teacher"
+    assert_teacher(run(request(five, answer_text="(x-5)(x-7) = 0\nx = 5 cm")))
+
+
+@pytest.mark.parametrize("accepted, answer", [
+    (("2h 30m",), "30h 2m"), (("2h 30m",), "5h 12m"), (("2h 30m",), r"\[30h\,2m\]"), (("2h 30 m",), "30h 2 m"),
+    (("5l 200g",), "200l 5g"), (("5m 30s",), "30m 5s"), (("12 m × 5 m",), "10 m × 6 m"), (("12 m x 5 m",), "10 m x 6 m"),
+    (("5 m (30 s)",), "30 m (5 s)"),
+    (("5 cm",), "12 = 3h\nh = 5 cm"), (("5 m",), "12 = 3h\nh = 5 m"), (("5 cm",), "\\[60 = 10h\\]\n\\[h = 5 \\mathrm{~cm}\\]"),
+    (("5 kg",), "20 = 2m\nm = 5 kg"), (("5 s",), "20 = 2s\ns = 5 s"), (("5 cm",), "45 = 5h^2\nh = 5 cm"),
+    (("5 m", "500 cm"), "5 m\n500"), (("5 m", "500 cm"), "h = 5 m\nh = 500"), (("5 m", "500 cm"), "5 m\nAns 500"),
+    (("2 h", "120 s"), "2 h\n120"),
+    (("0 cm", "0"), "0 L"), (("0 cm", "0"), r"\[0 (kg)\]"), (("0 cm", "0"), r"\[0 {kg}\]"), (("0 cm", "0"), r"\[0 ms\]"),
+    (("0 m", "0"), "0^2 h"), (("0 cm",), "0 cm\n0 L"), (("2m",), "\\[3km = 12\\]\n\\[x = 2m\\]"),
+])
+def test_more_unit_tricks_go_to_the_teacher(accepted, answer):
+    assert_teacher(run(request([step(accepted=accepted)], answer_text=answer)))
+
+
+def test_units_are_compared_step_by_step():
+    two = [step("S1", accepted=("5",)), step("S2", accepted=("616 cm^2",))]
+    assert_teacher(run(request(two, 2, answer_text="12 = 3m\nm = 5\nA = 616 cm^2")))
+    assert_teacher(run(request(two, 2, answer_text="5\nm/s\n616 cm^2")))
+    assert run(request(two, 2, answer_text="m = 5\nA = 616 cm^2")).route == "auto"
+    either = [step(accepted=("5 m", "500 cm"))]
+    assert all(run(request(either, answer_text=t)).route == "auto" for t in ("5 m", "h = 500 cm", "5 m\n500 cm"))
 
 
 def test_long_lines_are_split_quickly():
