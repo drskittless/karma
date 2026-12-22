@@ -22,6 +22,8 @@ from karma.scoring.latex import to_linear, try_linear
     (r"2 \times 3 \times 4 \div 6", "2*3*4/6"),
     ("6 × 7 − 8 ÷ 2 × 1", "6*7-8/2*1"),
     (r"x\cdot 5 = 3\cdot x", "x*5=3*x"),
+    (r"(10 \cdot 5)^{2}+(14)^{2}", "(10.5)^2+(14)^2"), ("306·25", "306.25"), (r"2\cdot5", "2.5"),
+    (r"\frac{250-125}{4.}", "((250-125)/(4))"),
     (r"\sqrt 4 + \sqrt{16}5", "sqrt(4)+sqrt(16)5"),
     ("√225=15", "sqrt(225)=15"),
     ("√(x+1)", "sqrt(x+1)"),
@@ -42,7 +44,7 @@ def test_accepts_cbse_steps(latex, linear):
     r"\sqrt[3]{8}", r"x=\frac{5\pm 1}{4}", r"x \le 3", "x<3", r"x \neq 2", r"\sin\theta", "sin^{2}x",
     r"\log 2", "ln x", r"2\pi r", r"\text{Hence } x=2", r"\mathrm{d}x", "50%", r"50\%", r"90^{\circ}",
     "10,000", r"\foo x", "{x+1", "x+1}", "F(x,y)", r"\left[ x \right]", "x^2^3", "{a+b}^2", r"2\frac{1}{2}", "answer", "x'",
-    r"x=1{2}", r"{1}{2}", r"x=3\quad 5", r"3\;5", r"3\ 5", "3~5", r"2\cdot5", "2·5", r"2\cdot .5", r"\sqrt 16", r"\sqrt 1 6",
+    r"x=1{2}", r"{1}{2}", r"x=3\quad 5", r"3\;5", r"3\ 5", "3~5", r"2\cdot .5", r"1\cdot2\cdot3", r"3.2\cdot5", r"\sqrt 16", r"\sqrt 1 6",
     "", "   ", r"\Rightarrow", r"x = 2 \Rightarrow y = 3", "θ=30",
 ])
 def test_refuses(latex):

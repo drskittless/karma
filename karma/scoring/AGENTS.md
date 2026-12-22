@@ -16,6 +16,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Invariants
 - Never eval student text. Unsupported or ambiguous input must return REFER; proposals never change official marks.
+- LaTeX: a raised dot between two digits is a decimal point (10·5 is 10.5); a second one is refused.
 - Two number tokens side by side ("3 5") are Unsupported (no implicit juxtaposition).
 - Size limits: expanded terms estimated before `sp.expand` (`MAX_TERMS`=2000) and before `sp.cancel` (`MAX_CANCEL_TERMS`=200); larger expressions REFER.
 - Comparison is three-valued (equal / different / undecided) via private `_compare`; undecided becomes REFER. Differences that cancel to 0 (e.g. (x^2-1)/(x-1)=x+1) are equal. Public `equal()` still returns bool.

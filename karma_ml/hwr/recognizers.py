@@ -173,6 +173,47 @@ def _union(line) -> tuple[int, int, int, int]:
     return (min(x[0] for x in line), min(x[1] for x in line), max(x[2] for x in line), max(x[3] for x in line))
 
 
+def _ink(bgr: np.ndarray) -> np.ndarray:
+    """1 where the pen wrote. The cut-off is relative to this page's own paper and pen darkness, so that the printed
+    ruled lines, which are paler than the pen, are left out."""
+    import cv2
+    grey = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    paper, pen = float(np.median(grey)), float(np.percentile(grey, 1))
+    return (grey < paper - max(40.0, 0.6 * (paper - pen))).astype(np.uint8)
+
+
+def _has_bar(ink: np.ndarray, box) -> bool:
+    """Is a fraction bar drawn along the top edge of this box? The bar is one unbroken pen stroke at least half as
+    wide as the box, over its middle, that ends soon after it."""
+    import cv2
+    x0, y0, x1, y1 = (int(v) for v in box)
+    h, w = max(1, y1 - y0), max(1, x1 - x0)
+    left = max(0, x0 - 2 * h)
+    band = ink[max(0, y0 - h // 3):y0 + h // 4, left:x1 + 2 * h]
+    if band.size == 0:
+        return False
+    band = cv2.dilate(band, np.ones((max(3, h // 12), 1), np.uint8))                  # a hand-drawn bar slopes a little
+    run = cv2.morphologyEx(band, cv2.MORPH_OPEN, np.ones((1, max(8, w // 4)), np.uint8))
+    n, _, stats, _ = cv2.connectedComponentsWithStats(run)
+    return any(left + x < x0 + w / 2 < left + x + cw and w / 2 <= cw < w + 3 * h and ch < h / 2
+               for x, _, cw, ch, _ in stats[1:n])
+
+
+def _join_fractions(ink: np.ndarray, lines):
+    """Put the bottom of a fraction back on the line of its top. The detector boxes a handwritten 125/4 as two boxes
+    that barely overlap, so _merge_lines returns them as two lines. A line joins the one above when all its boxes lie
+    directly under that line and each has a fraction bar along its top edge."""
+    out: list[list] = []
+    for ln in lines:
+        if out:
+            ux0, _, ux1, uy1 = _union(out[-1])
+            if all(ux0 <= (b[0] + b[2]) / 2 <= ux1 and b[1] - uy1 < (b[3] - b[1]) / 10 and _has_bar(ink, b) for b in ln):
+                out[-1] = sorted(out[-1] + ln, key=lambda b: b[0])
+                continue
+        out.append(list(ln))
+    return out
+
+
 class PPOCRv5:
     name = "pp-ocrv5-server"
     files = ("hwr/PP-OCRv5_server_det_onnx", "hwr/PP-OCRv5_server_rec_onnx")      # under models/, for check_files
@@ -469,7 +510,7 @@ class TexTellerLines:
     def read(self, bgr: np.ndarray) -> list[Reading]:
         if self._det is None:
             self._det = _Detector(self.threads)
-        lines = [_union(ln) for ln in _merge_lines(self._det.boxes(bgr))]
+        lines = [_union(ln) for ln in _join_fractions(_ink(bgr), _merge_lines(self._det.boxes(bgr)))]
         return [r for r in self.read_lines(bgr, lines) if r.text.strip()]
 
 
