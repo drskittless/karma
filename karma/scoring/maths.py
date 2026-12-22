@@ -19,6 +19,8 @@ import sympy as sp
 
 MAX_CHARS, MAX_TOKENS, MAX_DEPTH, MAX_DIGITS, MAX_EXP = 300, 120, 40, 15, 12
 MAX_LOG10 = 60                  # a power whose result could exceed 10^60 is referred, never evaluated
+MAX_TERMS = 2000                # estimated terms after sp.expand; above this the step is referred
+MAX_CANCEL_TERMS = 200          # same estimate for the numerator/denominator handed to sp.cancel
 
 
 class Unsupported(ValueError):
@@ -104,7 +106,9 @@ class _Parser:
             if op in ("*", "/"):
                 self.take()
                 r = self.factor()
-            elif self._starts_atom():           # implicit multiplication: 59(2), 2x
+            elif self._starts_atom():           # implicit multiplication: 59(2), 2x (but never "3 5")
+                if self.t[self.i - 1][0] == "num" and self.peek()[0] == "num":
+                    raise Unsupported("two numbers side by side are ambiguous")
                 op, r = "*", self.factor()
             else:
                 return v
@@ -186,13 +190,52 @@ def parse_chain(line: str) -> list[Parsed]:
     return [parse(part) for part in line.split("=")]
 
 
+def _terms(e: sp.Expr) -> int:
+    """Upper-bound estimate of the number of terms sp.expand(e) would produce (never expands anything)."""
+    if e.is_Add:
+        return sum(_terms(x) for x in e.args)
+    if e.is_Mul:
+        n = 1
+        for x in e.args:
+            n *= _terms(x)
+        return n
+    if e.is_Pow:
+        k = _terms(e.base)
+        if e.exp.is_Integer and k > 1:
+            n = abs(int(e.exp))
+            return math.comb(n + k - 1, k - 1)           # multinomial: terms of a k-term sum raised to n
+        return k
+    return 1
+
+
+def _check_size(e: sp.Expr, cap: int = MAX_TERMS) -> None:
+    if _terms(e) > cap:
+        raise Unsupported("expression too large to check")
+
+
+EQUAL, DIFFERENT, UNDECIDED = "equal", "different", "undecided"
+
+
+def _compare(a: sp.Expr, b: sp.Expr) -> str:
+    """EQUAL, DIFFERENT, or UNDECIDED when the expressions are too large for the bounded checks."""
+    try:
+        diff = a - b
+        _check_size(diff)
+        d = sp.expand(diff)
+        if d == 0:
+            return EQUAL
+        if not d.free_symbols:
+            return EQUAL if abs(sp.N(d, 30)) < sp.Float("1e-20") else DIFFERENT
+        num, den = sp.fraction(sp.together(d))             # (x^2-1)/(x-1) - (x+1) only vanishes after cancelling
+        _check_size(num, MAX_CANCEL_TERMS)
+        _check_size(den, MAX_CANCEL_TERMS)
+        return EQUAL if sp.cancel(d) == 0 else DIFFERENT
+    except Unsupported:
+        return UNDECIDED
+
+
 def equal(a: sp.Expr, b: sp.Expr) -> bool:
-    d = sp.expand(a - b)
-    if d == 0:
-        return True
-    if d.free_symbols:
-        return False
-    return abs(sp.N(d, 30)) < sp.Float("1e-20")
+    return _compare(a, b) == EQUAL
 
 
 class Status(str, Enum):
@@ -223,18 +266,30 @@ def verify_step(line: str, check_result: str, check_method: str = "") -> StepVer
         parts = parse_chain(line)
     except (Unsupported, InvalidMaths) as e:
         return StepVerdict(Status.REFER, f"cannot interpret: {e}")
-    target = parse(check_result).value
+    try:
+        target = parse(check_result).value
+    except (Unsupported, InvalidMaths) as e:
+        return StepVerdict(Status.REFER, f"scheme value not checkable: {e}")
+    too_big = StepVerdict(Status.REFER, "expression too large to check")
     # a leading lone symbol is a label ("t60 = ..."), not a claim of equality to check
     start = 1 if parts[0].bare and not parts[0].value.is_number and len(parts) > 1 else 0
     for a, b in zip(parts[start:], parts[start + 1:]):
-        if not equal(a.value, b.value):
+        c = _compare(a.value, b.value)
+        if c == UNDECIDED:
+            return too_big
+        if c == DIFFERENT:
             return StepVerdict(Status.NOT_EVIDENCED, f"invalid transition {_show(a.value)} = {_show(b.value)}")
     vals = parts[start:]
-    if not any(equal(p.value, target) for p in vals):
-        return StepVerdict(Status.NOT_EVIDENCED, f"value {check_result} not reached")
+    hits = [_compare(p.value, target) for p in vals]
+    if EQUAL not in hits:
+        return too_big if UNDECIDED in hits else StepVerdict(Status.NOT_EVIDENCED, f"value {check_result} not reached")
     if check_method:
-        need = parse(check_method)
-        ok = any(not p.bare and not (need.literals - p.literals) and equal(p.value, need.value) for p in vals)
-        if not ok:
-            return StepVerdict(Status.NOT_EVIDENCED, "final value without the authorised method")
+        try:
+            need = parse(check_method)
+        except (Unsupported, InvalidMaths) as e:
+            return StepVerdict(Status.REFER, f"scheme value not checkable: {e}")
+        cands = [p for p in vals if not p.bare and not (need.literals - p.literals)]
+        hits = [_compare(p.value, need.value) for p in cands]
+        if EQUAL not in hits:
+            return too_big if UNDECIDED in hits else StepVerdict(Status.NOT_EVIDENCED, "final value without the authorised method")
     return StepVerdict(Status.EVIDENCED, "chain valid; value and method present")
