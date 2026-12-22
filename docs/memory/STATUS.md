@@ -9,14 +9,24 @@
   - **Checks and history (no bypass):** required checks `backend`, `frontend` and `context` (branch must be up to date), linear history, no force-push, no deletion.
   - **Review:** PR required, 1 approval, CODEOWNERS review, squash merge only. The repo admin (integrator) may bypass review only, so integrator PRs still need green CI.
 - **People:** rajatgupta8845 (Lane A) and parthmehrotra-py (Lane B) have Write access. Issues #2–#21 are labelled and assigned.
-- **Project board "KARMA Phase 2":** not yet created. It needs the gh `project` scope; the integrator runs the one-time board script.
-- **Lane A:** not started. Next is A-1 (#6).
-- **Lane B:** not started. Next is B-1 (#13).
+- **Project board:** "KARMA Phase 2", project 1 on the drskittless GitHub account.
+- **Lane A:** A-1 to A-4 and A-5 part a are merged (#23 to #27, #29, #30). A-5 part b is open (#28) and follows the data package format (K26).
+- **Lane B:** B-1 onwards are in open PRs.
 - **Integrator:**
   - I-1 (#2): the contract is frozen in this setup PR; close #2 when it merges.
-  - GT-1 (#3) and GT-2 (#4): ground truth to prepare.
+  - GT-1 (#3) and GT-2 (#4): Maths and Science data packages (K26). No package is ready yet.
+  - Single-question demo (#11, #17): in open PRs.
   - Send `KARMA_DATA_SHARE.zip` privately to both developers.
 - **Blockers:** none.
+
+## Promised by the integrator
+Formats are in `docs/team/PHASE2_SPLIT.md` section 3. They replace the ones agreed earlier on [#4](https://github.com/drskittless/karma/issues/4).
+
+| Promise | For | State |
+|---|---|---|
+| Data package format | A-5 (#10) | done |
+| A Maths data package | A-5 (#10) | not ready |
+| A Science data package, with at least 5 typed transcripts | A-4 (#9), A-5 (#10) | not ready |
 
 ## Last verified checks (Windows, `scripts/check.sh` via Git Bash, 2026-12-22)
 
