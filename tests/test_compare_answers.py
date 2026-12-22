@@ -41,7 +41,43 @@ def test_an_image_outside_the_folder_is_refused(tmp_path):
 
 
 def test_a_folder_inside_the_repository_is_refused(monkeypatch, capsys, tmp_path):
-    monkeypatch.setattr(compare_answers, "ROOT", tmp_path.resolve())
+    (tmp_path / ".git").mkdir()
     (tmp_path / "answers.json").write_text("[]")
     monkeypatch.setattr("sys.argv", ["compare_answers.py", str(tmp_path)])
-    assert compare_answers.main() == 2 and "outside the repository" in capsys.readouterr().out
+    assert compare_answers.main() == 2 and "outside any git repository" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("bad, message", [({"accepted": "15"}, "must be a list"), ({"expected": "5"}, "not between"),
+                                          ({"expected": "-1"}, "not between")])
+def test_mistakes_in_answers_json_stop_the_run(tmp_path, bad, message):
+    (tmp_path / "a").write_text("x = 5")
+    (tmp_path / "answers.json").write_text(json.dumps([entry("a", "1") | bad]))
+    with pytest.raises(ValueError, match=message):
+        compare_answers.compare(tmp_path, Typed, lambda line: None)
+
+
+def test_photos_are_prepared_like_the_endpoint_does(tmp_path, monkeypatch, capsys):
+    """A photo taken with the phone on its side reaches the service upright."""
+    import io
+
+    from PIL import Image
+
+    from karma_web import marking_service
+    seen = []
+
+    class Service(Typed):
+        def __init__(self, settings):
+            pass
+
+        def mark(self, req):
+            seen.append(Image.open(io.BytesIO(req.answer_image)).size)
+            return MathsMarker().mark(req)
+
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    Image.new("RGB", (40, 20), "white").save(tmp_path / "a.jpg", exif=exif)
+    (tmp_path / "answers.json").write_text(json.dumps([entry("a.jpg", "1")]))
+    monkeypatch.setattr(marking_service, "QuestionService", Service)
+    monkeypatch.setattr("sys.argv", ["compare_answers.py", str(tmp_path)])
+    monkeypatch.setattr("sys.stdout.reconfigure", lambda **kw: None, raising=False)
+    assert compare_answers.main() == 0 and seen == [(20, 40)]
