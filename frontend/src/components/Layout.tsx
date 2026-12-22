@@ -7,6 +7,7 @@ import { useDemoMode } from "../lib/mode";
 const NAV: { to: string; label: string; perm?: string; end?: boolean }[] = [
   { to: "/", label: "Dashboard", end: true },
   { to: "/rescans", label: "Rescan requests", perm: "capture" },
+  { to: "/try", label: "Try one question", perm: "review_answers" },
   { to: "/results", label: "Results & statistics", perm: "view_stats" },
   { to: "/users", label: "Users & assignments", perm: "manage_users" },
   { to: "/audit", label: "Audit log", perm: "view_audit" },

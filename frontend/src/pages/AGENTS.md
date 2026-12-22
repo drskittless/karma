@@ -4,7 +4,7 @@ Owner: Lane B (parthmehrotra-py).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- `AuditPage.tsx`, `CapturePage.tsx`, `Dashboard.tsx`, `ExamPage.tsx`, `Login.tsx`, `MarkingPage.tsx`, `ReportPage.tsx`, `RescansPage.tsx`, `ResultsPage.tsx`, `ReviewPage.tsx`, `SettingsPage.tsx`, `UsersPage.tsx`
+- `AuditPage.tsx`, `CapturePage.tsx`, `Dashboard.tsx`, `ExamPage.tsx`, `Login.tsx`, `MarkingPage.tsx`, `ReportPage.tsx`, `RescansPage.tsx`, `ResultsPage.tsx`, `ReviewPage.tsx`, `SettingsPage.tsx`, `TryQuestionPage.tsx`, `UsersPage.tsx`
 
 ## Public API
 - One page component per file, routed from `main.tsx`.
