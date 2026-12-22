@@ -4,14 +4,15 @@ Owner: Lane A (rajatgupta8845).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- `__init__.py`, `hwr/`, `llm/` (llama.cpp server runner and JSON-schema client; see `llm/AGENTS.md`)
+- `__init__.py`, `factory.py`, `hwr/`, `llm/` (llama.cpp server runner and JSON-schema client; see `llm/AGENTS.md`)
 
 ## Public API
 - Via `hwr/recognizers.py`; see `hwr/AGENTS.md`.
+- `factory.py`: `TexTellerReader`, `maths_marker()`. The only place real readers are wired to `karma/automark`; importing it loads no model.
 - Via `llm/`: `LlamaServer`, `LlamaClient`; see `llm/AGENTS.md`.
 
 ## Depends on
-- `karma.paths` for model locations. Never import `karma_web` or `research`.
+- `karma.paths` for model locations; `karma.automark` (factory only). Never import `karma_web` or `research`.
 
 ## Invariants
 - CPU only, lazy imports, verify manifest hashes before loading, degrade safely when models are unavailable.
