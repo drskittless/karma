@@ -14,7 +14,9 @@ OCR misreading must never take marks away silently. OR questions, steps without 
 found, questions found twice and steps whose prerequisites are not confident all go to the teacher. So does every step
 of an answer whose maths reading is incomplete: a page it touches lost a line (a failed, blank or zero-confidence
 reading), a maths read of it was tried and did not finish, or only some of its pages were read. The PP-OCR fallback
-stays for answers no maths read was tried on. Nothing here writes a mark: rows only become marks when a teacher decides (ordinary ws_step operations with the teacher's name).
+stays for answers no maths read was tried on.
+Draft rows only become marks when a teacher decides (ordinary ws_step operations with the teacher's name). Auto-marking
+(mark_confirmed_region) is separate and off by default for each exam.
 The confidence is the OCR model's own line confidence; it has not yet been calibrated against teacher marks. A maths
 reader award is confident only when its mean token probability reaches max(exam threshold, KARMA_MATHS_MIN_CONF) and
 its lowest token probability reaches KARMA_MATHS_MIN_TOKEN (provisional values until T037 calibrates them).
@@ -76,7 +78,8 @@ def _auto_context(s, st, region):
                 view_sha=view.view_sha if view and view.image_sha == page.checksum else None,
                 scheme_id=st.scheme_row.id, scheme_fingerprint=st.scheme.fingerprint,
                 signed_fingerprint=st.scheme_row.fingerprint, expected_revision=ws.revision(qid),
-                subject=subject, question_text=question.get("title", ""), set_id=st.exam.set_id, multiple=multiple)
+                subject=subject, question_text=question.get("title", ""), set_id=st.exam.set_id, multiple=multiple,
+                unread=any(key not in views for key in current))
 
 
 def _review_result(s, scheme, ctx):
@@ -84,6 +87,8 @@ def _review_result(s, scheme, ctx):
     result_data = None
     if ctx["multiple"]:
         return None, [], "Answer spans multiple or ambiguous regions"
+    if ctx["unread"]:
+        return None, [], "A page has not been read yet, so the answer may continue there"
     if len(scheme.question(ctx["question_id"]).options) != 1:
         return None, [], "OR question requires teacher review"
     if ctx["signed_fingerprint"] != ctx["scheme_fingerprint"]:

@@ -11,7 +11,7 @@ from karma.contracts.fake import FakeMarkingService
 from karma.contracts.marking import MarkResult, StepAward
 from karma.marking.workspace import AUTO_MARK_ACTOR
 from karma_web import autoscore, demo
-from karma_web.db import Operation, RegionSuggestion
+from karma_web.db import DocumentPage, Operation, RegionSuggestion
 from karma_web.state import WRITE_LOCK
 from tests.test_web_api import H, client, ready_booklet, region, settings, signoff, step, ws  # noqa: F401
 
@@ -103,6 +103,18 @@ def test_accepting_suggestion_uses_oriented_view_and_removal_refers(client, H, m
     assert removed.json()["marks"] == []
     assert removed.json()["referred"]["Q22"]
     assert region(client, H, bid, "Q21", "A").json()["referred"]["Q21"] == "OR question requires teacher review"
+
+
+def test_unread_page_refers_because_the_answer_may_continue_there(client, H, monkeypatch):
+    e, b = ready_booklet(client, H)
+    assert _toggle(client, H, e, True).status_code == 200
+    with client.app.state.sessions() as s:                         # page 3 timed out or is still being read
+        s.delete(s.scalar(select(DocumentPage).where(DocumentPage.page_no == 3)))
+        s.commit()
+    fake = FakeMarkingService({"Q22": _result()})
+    monkeypatch.setattr(autoscore, "marking_service", fake)
+    w = region(client, H, b["id"], "Q22", "A", page=2).json()
+    assert w["marks"] == [] and "not been read" in w["referred"]["Q22"]
 
 
 @pytest.mark.parametrize("kind", ["teacher", "partial", "error", "additional-region", "teacher-edit"])
