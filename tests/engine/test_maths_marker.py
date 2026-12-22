@@ -47,7 +47,7 @@ def assert_teacher(result):
 def test_text_answer_auto_marks():
     result = run(request())
     assert result.route == "auto" and result.marks == 1 and result.steps[0].evidence.startswith("evidenced")
-    assert result.model_version == "maths-marker-2" and set(result.timings_ms) == {"read", "check", "total"}
+    assert result.model_version == "maths-marker-3" and set(result.timings_ms) == {"read", "check", "total"}
 
 
 def test_three_step_chain_auto():
@@ -284,3 +284,120 @@ def test_a_large_costly_request_is_cut_off(monkeypatch):
     t0 = time.perf_counter()
     result = run(request(steps, 32, answer_text="\n".join(f"{n}*(a+b+c)^8/(d+f+g)^6" for n in range(2, 60))))
     assert result.route == "teacher" and time.perf_counter() - t0 < 30       # hours without the limit
+
+
+AREA = [step(accepted=("616 cm^2",))]
+
+
+@pytest.mark.parametrize("answer", ["= 44 × 14\n= 616 cm^2", "616cm^2", r"\[=616 \mathrm{~cm}^{2}\]", r"\[=616 \, \mathrm{cm}^{2}\]", r"\[=616cm^{2}\]", r"\[= \frac{1232}{2} \text{ cm}^{2}\]"])
+def test_the_right_unit_is_marked(answer):
+    result = run(request(AREA, answer_text=answer))
+    assert result.route == "auto" and "u_" not in result.steps[0].evidence
+
+
+@pytest.mark.parametrize("answer", ["616", "616 cm", "616 m^2", "616 mm^2", "616 cm^3", "616 cm^2\n616 m^2", "616 cm^2\n617 cm^2",
+                                    r"\[=616 \mathrm{~m}^{2}\]"])
+def test_a_missing_or_wrong_unit_goes_to_the_teacher(answer):
+    assert run(request(AREA, answer_text=answer)).route == "teacher"
+
+
+def test_a_scheme_can_accept_the_value_with_or_without_its_unit():
+    either = [step(accepted=("17.5", "17.5 cm"))]
+    assert all(run(request(either, answer_text=t)).route == "auto" for t in ("17.5", "= 35/2\n= 17.5 cm"))
+    assert all(run(request(either, answer_text=t)).route == "teacher" for t in ("17.5 mm", "17.5\n17.5 kg", "17.5\n18 cm"))
+
+
+def test_unit_letters_inside_algebra_are_left_alone():
+    assert run(request([step(accepted=("c*m",), kind="maths_expr")], answer_text="c m")).route == "auto"
+
+
+def test_a_costly_later_line_is_cut_off_too(monkeypatch):
+    import time
+
+    from karma.automark import maths as marker
+    monkeypatch.setattr(marker, "CHECK_SECONDS", 0.5)
+    steps = [step()] + [step(f"T{n}", accepted=tuple(str(100 * n + k) for k in range(8))) for n in range(1, 32)]
+    t0 = time.perf_counter()
+    result = run(request(steps, 32, answer_text="x = 2\nAns 29*(a+b+c)^8/(d+f+g)^6"))
+    assert result.route == "teacher" and time.perf_counter() - t0 < 10
+
+
+@pytest.mark.parametrize("accepted, answer", [
+    (("5 m 30 cm",), "30 m 5 cm"), (("5 m 30 cm",), "150 cm m"), (("5 kg 200 g",), "200 kg 5 g"), (("5 m 30 s",), "30 m 5 s"),
+    (("2 km 500 m",), "500 km 2 m"), (("5 m 30 cm",), r"\[30 \mathrm{~m} 5 \mathrm{~cm}\]"), (("616 cm",), "308 cm 2"),
+    (("2 h 30 m",), "30 h 2 m"), (("5 l 200 g",), "200 l 5 g"), (("5 t 200 kg",), "200 t 5 kg"), (("5 km/h 30 m",), "30 km/h 5 m"),
+    (("12 cm x 5 cm",), "10 cm x 6 cm"), (("12 cm × 5 cm",), "10 cm × 6 cm"), (("12 cm × 5 cm",), "60 cm^2"),
+    (("5 m (30 cm)",), "30 m (5 cm)"), (("(5 m) 30 cm",), "(30 m) 5 cm"),
+    (("616 m",), r"\[308 \mathrm{~m}2\]"), (("616 m",), r"\[308 \mathrm{~m}\,2\]"), (("616 m",), r"\[308 \mathrm{~m}{2}\]"),
+    (("616 m",), r"\[308m2\]"), (("616 m",), r"\[308 m\,2\]"), (("616 g",), r"\[308 \mathrm{~g}2\]"), (("20 m/s",), r"\[10 m/s2\]"),
+    (("150 m^2",), r"\[5 \mathrm{~m} \quad 30 \mathrm{~m}\]"), (("616 m^2",), r"\[616 m \, m\]"), (("616 m^2",), "616 m m"),
+    (("616 m^2",), r"\[616 {m}{m}\]"), (("1848 cm^2",), r"\[616 \mathrm{~cm}^{2} 3\]"),
+    (("0 cm",), "0 kg"), (("0 km/h",), "0 kg"), (("0 km/h",), "0"), (("0 m/s",), "0 cm"), (("0 m/s^2",), "0 m"),
+    (("616 cm^2",), "616 u_90002^2"), (("616 cm^2",), r"\[616 u_{90002}^{2}\]"), (("616 cm^2",), "616 cm2"),
+    (("616 cm^2",), "A = 617 cm 2\nA = 616 cm^2"), (("5 m",), "h = 7 m 2\nh = 5 m"),
+])
+def test_unit_tricks_go_to_the_teacher(accepted, answer):
+    assert run(request([step(accepted=accepted)], answer_text=answer)).route == "teacher"
+
+
+@pytest.mark.parametrize("answer", ["17.5\nkg", "17.5 cm\nmm", "17.5 kg\n17.5", "17.5\nm", "17.5\nkm/h", "17.5\nm/s", "17.5\nkg m",
+                                    "17.5\nsq m", "17.5\n%", "17.5\ninches", "17.5 m/s\n17.5", "17.5 km/h\n17.5", "17.5 m m\n17.5"])
+def test_a_second_unit_beside_the_answer_goes_to_the_teacher(answer):
+    assert run(request([step(accepted=("17.5", "17.5 cm"))], answer_text=answer)).route == "teacher"
+
+
+@pytest.mark.parametrize("value, method, answer", [("50 m", "5 m s^-1 * 10 s", "50 m"), ("5.3 m", "5 m 30 cm", "5.3 m"),
+                                                   ("616 cm^2", "44 cm 14 cm", "616 cm^2")])
+def test_a_method_with_units_is_never_dropped(value, method, answer):
+    assert run(request([step(accepted=(value,), check_method=method)], answer_text=answer)).route == "teacher"
+
+
+@pytest.mark.parametrize("answer", ["r = 14 cm\nA = 616 cm^2", "616 cm²", r"\[616 \mathrm{~cm^{2}}\]", r"\[616 \operatorname{cm}^{2}\]",
+                                    "616 cm^2.", "22/7*14*14 = 616 cm^2"])
+def test_ordinary_ways_of_writing_a_unit_are_marked(answer):
+    assert run(request(AREA, answer_text=answer)).route == "auto"
+
+
+def test_answers_are_read_as_before_when_the_scheme_has_no_unit():
+    assert run(request([step(accepted=("5",))], answer_text="\\[3km = 12\\]\n\\[k = 5\\]")).route == "teacher"
+    assert run(request([step(accepted=("2*k*m",), kind="maths_expr")], answer_text="\\[2km\\]")).route == "auto"
+
+
+def test_an_equation_before_an_answer_with_a_unit_needs_every_root_accepted():
+    five = [step(accepted=("5 cm",))]
+    assert run(request(five, answer_text="2x = 10\nx = 5 cm")).route == "auto"
+    assert run(request(five, answer_text="2x = 10 m\nx = 5 cm")).route == "teacher"
+    assert_teacher(run(request(five, answer_text="(x-5)(x-7) = 0\nx = 5 cm")))
+
+
+@pytest.mark.parametrize("accepted, answer", [
+    (("2h 30m",), "30h 2m"), (("2h 30m",), "5h 12m"), (("2h 30m",), r"\[30h\,2m\]"), (("2h 30 m",), "30h 2 m"),
+    (("5l 200g",), "200l 5g"), (("5m 30s",), "30m 5s"), (("12 m × 5 m",), "10 m × 6 m"), (("12 m x 5 m",), "10 m x 6 m"),
+    (("5 m (30 s)",), "30 m (5 s)"),
+    (("5 cm",), "12 = 3h\nh = 5 cm"), (("5 m",), "12 = 3h\nh = 5 m"), (("5 cm",), "\\[60 = 10h\\]\n\\[h = 5 \\mathrm{~cm}\\]"),
+    (("5 kg",), "20 = 2m\nm = 5 kg"), (("5 s",), "20 = 2s\ns = 5 s"), (("5 cm",), "45 = 5h^2\nh = 5 cm"),
+    (("5 m", "500 cm"), "5 m\n500"), (("5 m", "500 cm"), "h = 5 m\nh = 500"), (("5 m", "500 cm"), "5 m\nAns 500"),
+    (("2 h", "120 s"), "2 h\n120"),
+    (("0 cm", "0"), "0 L"), (("0 cm", "0"), r"\[0 (kg)\]"), (("0 cm", "0"), r"\[0 {kg}\]"), (("0 cm", "0"), r"\[0 ms\]"),
+    (("0 m", "0"), "0^2 h"), (("0 cm",), "0 cm\n0 L"), (("2m",), "\\[3km = 12\\]\n\\[x = 2m\\]"),
+])
+def test_more_unit_tricks_go_to_the_teacher(accepted, answer):
+    assert_teacher(run(request([step(accepted=accepted)], answer_text=answer)))
+
+
+def test_units_are_compared_step_by_step():
+    two = [step("S1", accepted=("5",)), step("S2", accepted=("616 cm^2",))]
+    assert_teacher(run(request(two, 2, answer_text="12 = 3m\nm = 5\nA = 616 cm^2")))
+    assert_teacher(run(request(two, 2, answer_text="5\nm/s\n616 cm^2")))
+    assert run(request(two, 2, answer_text="m = 5\nA = 616 cm^2")).route == "auto"
+    either = [step(accepted=("5 m", "500 cm"))]
+    assert all(run(request(either, answer_text=t)).route == "auto" for t in ("5 m", "h = 500 cm", "5 m\n500 cm"))
+
+
+def test_long_lines_are_split_quickly():
+    import time
+    steps = [step(accepted=("2 cm",))] + [step(f"T{n}", accepted=(str(n),)) for n in range(10, 20)]
+    for tail in ("q=1" + " " * 19900 + "z", "m" + " " * 19900 + "!z", "1 " * 9900 + "z", "1" + "~" * 19900 + "z"):
+        t0 = time.perf_counter()
+        assert run(request(steps, 11, answer_text="x = 2 cm\n" + tail)).route == "teacher"
+        assert time.perf_counter() - t0 < 3, tail[:10]
