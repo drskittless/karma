@@ -4,7 +4,7 @@ Owner lane: Integrator
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Owns: `README.md`
+- Owns: `README.md`, `2026-12-22-fractions.md`
 
 ## Public API
 - Only symbols imported by another package or routes are public; preserve existing names unless the contract is approved to change.
