@@ -13,7 +13,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - Follow imports already present in this folder. `karma/` stays independent of web, model and research packages.
 
 ## Invariants
-- One request per file. Do not edit the requested path before approval.
+- One request per file.
 
 ## Do / Don't
 - Do keep changes small and follow `docs/team/COLLABORATION.md`.

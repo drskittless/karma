@@ -16,7 +16,7 @@ Agent: integrator
 - Capture lane/owner, acceptance criteria, checks and any data/security impact.
 
 ## Do / Don't
-- Keep request forms clear that cross-lane edits wait for approval.
+- Request forms are optional; they ask someone else to do the work.
 
 ## Test
 - Validate YAML and inspect rendered field labels.
