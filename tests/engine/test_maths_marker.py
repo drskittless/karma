@@ -47,7 +47,7 @@ def assert_teacher(result):
 def test_text_answer_auto_marks():
     result = run(request())
     assert result.route == "auto" and result.marks == 1 and result.steps[0].evidence.startswith("evidenced")
-    assert result.model_version == "maths-marker-3" and set(result.timings_ms) == {"read", "check", "total"}
+    assert result.model_version == "maths-marker-4" and set(result.timings_ms) == {"read", "check", "total"}
 
 
 def test_three_step_chain_auto():
