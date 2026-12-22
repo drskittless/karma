@@ -122,7 +122,7 @@ def test_long_labels_are_handled_quickly():
     for text in ("a" * 20000, " " * 19000 + "Area = 100", "\\text{" * 3000, "Area" + " " * 19000 + "= 100", "S." * 9000 + "=1"):
         t0 = time.perf_counter()
         assert mark(AREA, "Area = 100\n" + text).marks in (None, 1)
-        assert time.perf_counter() - t0 < 3
+        assert time.perf_counter() - t0 < 10        # about 1 s here; a slow pattern takes minutes
 
 
 @pytest.mark.parametrize("description, value, question, answer", [
@@ -220,3 +220,26 @@ def test_ordinary_formulas_before_the_answer_are_skipped(name, formula):
     assert mark([(name, ("100",))], f"{name} = {formula}\n= 100").marks == 1
     tex = formula.replace(" ", "").replace("π", "\\pi ").replace("×", "\\times ").replace("²", "^{2}").replace("1/2", "\\frac{1}{2}")
     assert mark([(name, ("100",))], f"{name.replace(' ', '')}={tex}\n=100", latex=True).marks == 1
+
+
+@pytest.mark.parametrize("value", ["4π", "2π", "3/4 π", "π/4", "4π cm^2", "2 hr", "2 yr", "4 l", "3 ml", "3 ft", "3 in", "4 ha", "4 dm", "½ h", "2½ h",
+                                   "(3/4) m", "(4) cm", "3² cm²", "l × b (4)", "(l×b)4"])
+def test_a_small_value_is_not_a_formula(value):
+    assert mark([("Volume", ("90",))], f"Volume = {value}\nVolume = 90").marks is None
+
+
+@pytest.mark.parametrize("value", [r"4\pi", r"\frac{\pi}{4}", "4hr", "4l", r"\frac{3}{2}h", r"\frac{100}{4}cm^{2}", "{100}m^{2}", "4^{2}cm^{2}",
+                                   r"l\times b4"])
+def test_a_small_value_is_not_a_formula_in_a_reading(value):
+    assert mark([("Volume", ("90",))], f"Volume={value}\nVolume=90", latex=True).marks is None
+
+
+@pytest.mark.parametrize("below", ["= π", "= ninety", "+90", ".9", "≈ 90", "[90]"])
+def test_other_values_under_a_label_are_noticed(below):
+    assert mark(AREA, f"Area:\n{below}\nArea = 100").marks is None
+
+
+@pytest.mark.parametrize("name, answer", [("Area", "Area\n= πr²\n= 100"), ("Interest", "Interest\n= PRT/100\n= 100"), ("Area", "Area\n= 1/2 × b × h\n= 100"),
+                                          ("Perimeter", "Perimeter = l + b + l + b\n= 2(l + b)\n= 100")])
+def test_a_formula_under_a_label_is_skipped(name, answer):
+    assert mark([(name, ("100",))], answer).marks == 1

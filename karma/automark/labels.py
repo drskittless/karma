@@ -18,7 +18,7 @@ _TEX_LABEL = re.compile(rf"(?:{_WRAPPER}|[A-Za-z.]|(?<=[A-Za-z])-(?=[A-Za-z])|{_
 _TEXT_LABEL = re.compile(r"(?:[A-Za-z.\s]|(?<=[A-Za-z])-(?=[A-Za-z]))+")
 _PREFIX = re.compile(r"\\\[|\\therefore(?![A-Za-z])|\\Rightarrow(?![A-Za-z])|[$∴⇒\s]")
 _NOTHING = re.compile(r"[\s:.$]*(?:\\\])?[\s$]*")
-_BELOW = re.compile(r"[\d(√-]|\\(?:sqrt|[dt]?frac)")          # how a value on the line under a label may start
+_BELOW = re.compile(r"[\d(\[√≈+.-]|\\(?:sqrt|[dt]?frac)")          # how a value on the line under a label may start
 # a formula is letters and operators only; the few numbers allowed are the usual constants (`2(l + b)`, `22/7`, `PRT/100`)
 _TEX_SIGN = re.compile(r"\\(times|cdot|div|pi|[dt]?frac|left|right)(?![A-Za-z])|\\\]")
 _CONSTANT = r"22\s*/\s*7(?![\d.])|(?<![\d.])[1-4](?![\d.])|(?<=[/{])\s*100(?![\d.])"
@@ -26,6 +26,7 @@ _FORMULA = re.compile(rf"(?:[A-Za-zπ²³½*×·+/÷^(){{}}$.\s-]|{_CONSTANT})+"
 _VALUE = re.compile(r"\d\s*(?:[ckm]?m|k?g|s|h|[A-Za-z]{3,})(?![A-Za-z])|[A-Za-zπ)}²³]\s+\d|"
                     r"(?<![A-Za-z])(?:is|not|or|rs|sq|units?|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[a-z]+teen|"
                     r"(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand)(?![A-Za-z])", re.I)
+_UNITS = set("mm cm dm m km mg g kg ml l s h hr hrs yr yrs min ft in ha n u".split())
 _FILLER = {"the", "a", "an", "its", "find", "finds", "finding", "calculate", "calculates", "calculating", "compute",
            "computes", "correct", "required"}
 _ARTICLE = {"the", "a", "an", "this", "that", "given"}
@@ -121,6 +122,11 @@ def _is_formula(right: str) -> bool:
     text = _TEX_SIGN.sub(lambda m: {"pi": "π", "times": "×", "cdot": "·", "div": "÷"}.get(m[1], ""), re.sub(_WRAPPER, r"\1", right))
     if not _FORMULA.fullmatch(text) or _VALUE.search(text):
         return False
+    flat = re.sub(r"\^\s*\{?\s*[23]\s*\}?|[²³]", " ", text)
+    if re.search(r"[\dπ½]", flat) and all(w.lower() in _UNITS for w in re.findall("[A-Za-z]+", flat)):
+        return False                        # `4π`, `2 hr`
+    if re.search(r"[A-Za-zπ)²³]\s*\(?\s*\d", text):
+        return False                        # `l × b (4)`
     bare = re.sub(r"[\s$.]", "", text)
     return len(bare) > 1 and (not bare.isalpha() or "π" in bare or not re.search("[aeiou]", bare, re.I)) and bool(re.search("[A-Za-zπ]", bare))
 
@@ -144,7 +150,7 @@ def read_label(text: str, latex: bool, labels: dict[str, set[str]], above: Label
         start = m.end()
     body, digits = text[start:], any(ch.isnumeric() for ch in text)
     if above.steps and (body.startswith("=") or (not above.line and not above.unclear and _BELOW.match(body))):
-        return Label(above.steps, unclear=digits)               # `= 90` under `Area = l × b`
+        return Label(above.steps, unclear=not _is_formula(body.removeprefix("=")))               # `= 90` under `Area = l × b`
     m = (_TEX_LABEL if latex else _TEXT_LABEL).match(text, start, start + MAX_LABEL)
     if m:
         label = re.sub(_TEX_SPACE, " ", re.sub(_WRAPPER, r"\1", m[0])).strip()
