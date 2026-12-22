@@ -2,6 +2,8 @@
 Covered here: AT-01, 02, 03, 05, 06, 09, 10 (and 10b), 11, 12, 13, 14, 15, 16, 17, 18, 22.
 AT-04, AT-07, AT-08 and AT-19 were removed in Phase 1 together with the unused spec stubs they covered. AT-04 is only
 partly covered elsewhere: tests/test_web_api.py quarantines an already-used booklet ID (an unknown ID is not tested)."""
+import hashlib
+import json
 from fractions import Fraction
 
 import pytest
@@ -52,6 +54,20 @@ def test_at02_duplicates_flagged():
     m = synthetic.manifest()
     assert (Kind.DUPLICATE_PAGE, 3) in kinds(reconcile(m, synthetic.pages(m, "duplicate", at=3)))
     assert (Kind.DUPLICATE_IMAGE, 4) in kinds(reconcile(m, synthetic.pages(m, "duplicate_image", at=3)))
+
+
+def test_page_added_after_release_invalidates_release(released):
+    cap, _ = released
+    cap.add(synthetic.page(cap.manifest.booklet_id, 1, rev=2))
+    assert (Kind.DUPLICATE_PAGE, 1) in kinds(cap.check())
+    assert not cap.released
+
+
+def test_zero_expected_pages_blocks_release(audit):
+    cap = BookletCapture(synthetic.manifest(pages=0), audit, "station")
+    with pytest.raises(ReleaseBlocked):
+        cap.release("operator")
+    assert not cap.released
 
 
 def test_at03_mislinked_page_flagged_and_missing():
@@ -189,6 +205,41 @@ def test_at16_export_blocked_until_resolved(released, audit):
 
     out = export(cap, ws.scheme, ws, good, "ex1", audit)
     assert out["total"] == "4"
+
+
+def test_export_rechecks_capture_with_stale_release_flag(released, audit):
+    cap, ws = released
+    mark_q21a(ws, cap)
+    mark_q22(ws, cap)
+    cap.add(synthetic.page(cap.manifest.booklet_id, 1, rev=2))
+    cap.released = True  # Simulate a stale release state.
+    with pytest.raises(ExportBlocked):
+        export(cap, ws.scheme, ws, compute(ws.scheme, ws), "ex1", audit)
+    assert not audit.find("exported")
+
+
+@pytest.mark.parametrize(("tick", "q21_marks", "q22_marks", "total"), [
+    ("1/4", "0.50", "0.50", "1"),
+    ("1/3", "0.67", "0.67", "1.33"),
+    ("1/16", "0.12", "0.12", "0.25"),
+    ("3/16", "0.38", "0.38", "0.75"),
+])
+def test_export_rounds_exact_marks_in_receipt(released, audit, tick, q21_marks, q22_marks, total):
+    cap, _ = released
+    scheme = q21a.scheme(signed=False)
+    scheme.tick = Fraction(tick)
+    scheme.activate("admin")
+    ws = Workspace(scheme, cap.manifest.booklet_id, cap.manifest.set_id, audit)
+    mark_q21a(ws, cap, (A, A, N))
+    mark_q22(ws, cap, (A, N))
+
+    payload = export(cap, scheme, ws, compute(scheme, ws), "ex1", audit)
+    token = payload.pop("receipt_token")
+    assert payload["total"] == total
+    assert payload["questions"]["Q21"]["marks"] == q21_marks
+    assert payload["questions"]["Q22"]["marks"] == q22_marks
+    assert token == hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+    assert audit.find("exported")[0].data["receipt_token"] == token
 
 
 def test_at17_unsigned_scheme_cannot_activate(audit):

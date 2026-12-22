@@ -19,6 +19,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Test
 - `uv run --frozen python -m pytest -q tests/test_acceptance.py` (narrow); full suite `uv run --frozen python -m pytest -q`.
+- Issue #13 regressions live in `test_acceptance.py` (release and export gates, receipt rounding) and `test_web_api.py` (signed scheme replay integrity and JSON/CSV rounding).
 
 ## Last verified
 - 2026-12-22; owners checked against ownership list.

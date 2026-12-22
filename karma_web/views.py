@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from karma.access import Role
+from karma.export import format_marks
 from karma.marking.totals import compute
 from karma_web import processing, schemes_io
 from karma_web.db import (Booklet, Document, DocumentPage, Exam, ExamAssignment, ExportRow, Operation, QuestionRemark,
@@ -82,14 +83,17 @@ def _results_rows(s: Session, e: Exam) -> list[dict]:
         st = load(s, b)
         ex = s.scalars(select(ExportRow).where(ExportRow.booklet_id == b.id).order_by(ExportRow.id.desc())).first()
         current = bool(ex and ex.last_op_seq == st.last_seq and not ex.returned_by)
-        total = ex.payload.get("total") if current else None
-        mx = (str(schemes_io.max_ticks(st.scheme, st.scheme_row.doc if st.scheme_row else None) * st.scheme.tick) if st.scheme
-              else (e.max_marks or None))
+        total = compute(st.scheme, st.ws).total if current else None
+        if st.scheme:
+            mx = schemes_io.max_ticks(st.scheme, st.scheme_row.doc) * st.scheme.tick
+        else:
+            parsed_max = schemes_io.parse_marks(e.max_marks)
+            mx = parsed_max if parsed_max is not None else (e.max_marks or None)
         pct = passed = None
-        if total is not None and mx and Fraction(mx):
-            pct = round(float(Fraction(total) / Fraction(mx) * 100), 1)
+        if total is not None and mx:
+            pct = float(round(total / mx * 100, 2))
             if e.pass_marks:
-                passed = "pass" if Fraction(total) >= Fraction(e.pass_marks) else "fail"
+                passed = "pass" if total >= Fraction(e.pass_marks) else "fail"
         status = ("published" if current and ex.published_by else "finalised" if current
                   else "returned" if ex and ex.returned_by else "in evaluation" if st.ws else "capture")
         rows.append({"booklet_pk": b.id, "booklet_id": b.booklet_id, "roll_number": b.roll_number, "status": status,
@@ -102,7 +106,7 @@ def _results_rows(s: Session, e: Exam) -> list[dict]:
 
 def _stats(s: Session, e: Exam) -> dict:
     rows = _results_rows(s, e)
-    totals = [float(Fraction(r["total"])) for r in rows if r["total"] is not None]
+    totals = [r["total"] for r in rows if r["total"] is not None]
     by = {}
     for r in rows:
         by[r["status"]] = by.get(r["status"], 0) + 1
@@ -111,7 +115,8 @@ def _stats(s: Session, e: Exam) -> dict:
     out = {"booklets": len(rows), "by_status": by, "open_rescans": rescans, "finalised": len(totals)}
     if totals:
         srt = sorted(totals)
-        out.update(mean=round(sum(totals) / len(totals), 2), median=srt[len(srt) // 2], min=srt[0], max=srt[-1],
+        out.update(mean=float(round(sum(totals) / len(totals), 2)), median=float(round(srt[len(srt) // 2], 2)),
+                   min=float(round(srt[0], 2)), max=float(round(srt[-1], 2)),
                    passed=sum(1 for r in rows if r["pass_fail"] == "pass"),
                    failed=sum(1 for r in rows if r["pass_fail"] == "fail"))
     return out
@@ -186,7 +191,7 @@ def _booklet_state(s: Session, st: BookletState) -> dict:
                 "text_source": v.text_source if v else None, "processed": v is not None,
                 "quality_flags": (v.quality or {}).get("flags", []) if v else []}
     return {"id": st.booklet.id, "booklet_id": st.booklet.booklet_id, "exam_id": st.exam.id,
-            "set_id": st.exam.set_id, "expected_pages": st.booklet.page_count or st.exam.expected_pages, "demo": st.exam.is_demo,
+            "set_id": st.exam.set_id, "expected_pages": cap.manifest.expected_pages, "demo": st.exam.is_demo,
             "source_pdf_sha": st.booklet.source_pdf_sha, "document": _doc(d) if d else None,
             "roll_number": st.booklet.roll_number, "submitted_by": st.booklet.created_by,
             "rescan_requests": [_rescan(rq, st.booklet) for rq in s.scalars(select(RescanRequest).where(
@@ -267,28 +272,32 @@ def _report(s: Session, st: BookletState, ex: ExportRow) -> dict:
         steps = []
         for stp in (opt["steps"] if opt else []):
             m = marks.get((q["id"], opt["id"], stp["id"]))
+            step_marks = format_marks(int(stp["ticks"]) * st.scheme.tick)
             steps.append({"step_id": stp["id"], "description": stp["description"],
-                          "marks": str(int(stp["ticks"]) * st.scheme.tick),
-                          "awarded": str(int(stp["ticks"]) * st.scheme.tick) if m and m.decision.value == "award" else "0",
+                          "marks": step_marks,
+                          "awarded": step_marks if m and m.decision.value == "award" else "0",
                           "decision": m.decision.value if m else None,
                           "examiner": m.examiner if m else None,
                           "evidence_pages": sorted({e[1] for e in m.evidence}) if m else [],
                           "justification": _justify(m, stp) if m else "no decision"})
         rem = _remarks(s, st.booklet.id).get(q["id"])
-        questions.append({**r, "steps": steps, "remark": rem["text"] if rem else "", "answer_regions": [
+        earned, maximum = Fraction(r["marks"]), Fraction(r["max_marks"])
+        questions.append({**r, "marks": format_marks(earned), "max_marks": format_marks(maximum),
+                          "steps": steps, "remark": rem["text"] if rem else "", "answer_regions": [
             {"region_id": g.id, "page_no": g.page_no, "revision": g.revision, "box": [g.x, g.y, g.w, g.h]}
             for g in qregs], "transcription": "\n".join(answer_text)})
         sec = sections.setdefault(q.get("section") or "All questions", {"marks": Fraction(0), "max": Fraction(0)})
-        sec["marks"] += Fraction(r["marks"])
-        sec["max"] += Fraction(r["max_marks"])
+        sec["marks"] += earned
+        sec["max"] += maximum
     total, max_total = Fraction(res["total"]), Fraction(res["max_total"])
+    pass_marks = Fraction(st.exam.pass_marks) if st.exam.pass_marks else None
     return {"booklet_id": st.booklet.booklet_id, "set_id": st.exam.set_id, "exam_title": st.exam.title,
             "scheme_version": res["scheme_version"], "scheme_fingerprint": res["scheme_fingerprint"],
             "signed_by": ex.signed_by, "signed_at": ex.created_at.isoformat(), "receipt_token": ex.receipt_token,
-            "total": str(total), "max_total": str(max_total),
-            "percentage": round(float(total / max_total * 100), 2) if max_total else None,
-            "sections": [{"section": k, "marks": str(v["marks"]), "max_marks": str(v["max"]),
-                          "percentage": round(float(v["marks"] / v["max"] * 100), 2) if v["max"] else None}
+            "total": format_marks(total), "max_total": format_marks(max_total),
+            "percentage": float(round(total / max_total * 100, 2)) if max_total else None,
+            "sections": [{"section": k, "marks": format_marks(v["marks"]), "max_marks": format_marks(v["max"]),
+                          "percentage": float(round(v["marks"] / v["max"] * 100, 2)) if v["max"] else None}
                          for k, v in sections.items()],
             "questions": questions,
             "documents": {"answer_booklet": _doc_ref(processing.booklet_document(s, st.booklet.id)),
@@ -296,8 +305,8 @@ def _report(s: Session, st: BookletState, ex: ExportRow) -> dict:
                           "answer_key": _doc_ref(processing.current_document(s, st.exam.id, "answer_key"))},
             "demo": st.exam.is_demo, "roll_number": st.booklet.roll_number,
             "published_by": ex.published_by, "published_at": ex.published_at.isoformat() if ex.published_at else None,
-            "pass_marks": st.exam.pass_marks or None,
-            "passed": (total >= Fraction(st.exam.pass_marks)) if st.exam.pass_marks else None,
+            "pass_marks": format_marks(pass_marks) if pass_marks is not None else None,
+            "passed": (total >= pass_marks) if pass_marks is not None else None,
             "note": "Marks are the teacher's decisions under the signed scheme, recomputed by the server. "
                     "No machine-generated mark is included."}
 
