@@ -9,7 +9,7 @@ import re
 from datetime import datetime, timezone
 
 from sqlalchemy import (JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint,
-                        create_engine, event)
+                        create_engine, event, false)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 
@@ -73,6 +73,7 @@ class Exam(Base):
     # AI suggestions for this examination: off by default; the admin enables them only with a written
     # authorisation reference after validation (replaces the removed global Gate 4, D27)
     ai_suggestions: Mapped[bool] = mapped_column(Boolean, default=False)
+    auto_mark: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     ai_authorisation_ref: Mapped[str] = mapped_column(String(256), default="")
     ai_enabled_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # machine draft steps below this confidence go to the teacher as snippets (strict default, admin adjustable)

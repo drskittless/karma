@@ -21,18 +21,148 @@ its lowest token probability reaches KARMA_MATHS_MIN_TOKEN (provisional values u
 """
 from __future__ import annotations
 
+import io
+import json
 import re
+from dataclasses import asdict, fields
+from uuid import uuid4
 
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from karma.marking.scheme import Scheme
+from karma.contracts.fake import FakeMarkingService
+from karma.contracts.marking import validate_result
+from karma.contracts.scheme_adapter import from_scheme
+from karma.marking.scheme import Scheme, SchemeError
+from karma.marking.workspace import AUTO_MARK_ACTOR
 from karma.scoring import maths
-from karma_web import processing
+from karma_web import processing, storage
 from karma_web.config import Settings
-from karma_web.db import Booklet, Exam, MachineScore, SchemeRow
+from karma_web.db import Booklet, Exam, MachineScore, Region, SchemeRow
+from karma_web.state import WRITE_LOCK, execute, load
 
 MODEL_VERSION = "autoscore-1 (pp-ocrv5 lines + m12 maths check)"
+
+marking_service = FakeMarkingService()
+
+
+def _auto_context(s, st, region):
+    qid = region.question_id
+    ws = st.ws
+    if (not st.exam.auto_mark or st.exam.closed_by or region.removed_by or ws is None
+            or not st.capture.released or st.capture.check()
+            or qid in ws.referred or qid in ws.blank_confirmed or qid in ws.not_counted
+            or qid in ws.adjudicated or any(key[0] == qid for key in ws.marks)):
+        return None
+    pages = st.capture.current()
+    current = {(p.page_no, p.revision): p for p in pages}
+    page = current.get((region.page_no, region.revision))
+    if page is None:
+        return None
+    regs = s.scalars(select(Region).where(Region.booklet_id == st.booklet.id, Region.question_id == qid,
+                                         Region.removed_by.is_(None)).order_by(Region.id)).all()
+    region_ids = [r.id for r in regs if (r.page_no, r.revision) in current]
+    views = processing.page_views(s, st.booklet.id)
+    view = views.get((page.page_no, page.revision))
+    areas = processing.answer_areas(pages, views, {qid})
+    multiple = len(region_ids) != 1 or len(areas) > 1 or any(
+        a["continued"] or (a["page_no"], a["revision"]) != (page.page_no, page.revision) for a in areas)
+    subject_name = st.exam.subject.strip().lower()
+    subject = "maths" if st.exam.reader_kind() == "maths" else "english" if subject_name == "english" else "theory"
+    question = next(q for q in st.scheme_row.doc["questions"] if q["id"] == qid)
+    return dict(question_id=qid, option_id=region.option_id, region_id=region.id, region_ids=region_ids,
+                evidence=[list(page.key)], box=[region.x, region.y, region.w, region.h],
+                view_sha=view.view_sha if view and view.image_sha == page.checksum else None,
+                scheme_id=st.scheme_row.id, scheme_fingerprint=st.scheme.fingerprint,
+                signed_fingerprint=st.scheme_row.fingerprint, expected_revision=ws.revision(qid),
+                subject=subject, question_text=question.get("title", ""), set_id=st.exam.set_id, multiple=multiple)
+
+
+def _review_result(s, scheme, ctx):
+    """Return the result for replay and either all step decisions or a teacher referral."""
+    result_data = None
+    if ctx["multiple"]:
+        return None, [], "Answer spans multiple or ambiguous regions"
+    if len(scheme.question(ctx["question_id"]).options) != 1:
+        return None, [], "OR question requires teacher review"
+    if ctx["signed_fingerprint"] != ctx["scheme_fingerprint"]:
+        return None, [], "Signed scheme fingerprint has changed"
+    if not ctx["view_sha"]:
+        return None, [], "Oriented scan view is unavailable"
+    try:
+        png, _ = storage.read(s, ctx["view_sha"])
+        x, y, w, h = ctx["box"]
+        with Image.open(io.BytesIO(png)) as img:
+            width, height = img.size
+            bounds = (int(x * width), int(y * height), min(width, int((x + w) * width)),
+                      min(height, int((y + h) * height)))
+            if bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
+                return None, [], "Answer crop is empty"
+            buf = io.BytesIO()
+            img.crop(bounds).save(buf, "PNG")
+        req = from_scheme(scheme, ctx["question_id"], set_id=ctx["set_id"], subject=ctx["subject"],
+                          question_text=ctx["question_text"], option_id=ctx["option_id"], answer_image=buf.getvalue())
+    except (SchemeError, ValueError) as exc:
+        return None, [], f"Could not build mark request: {exc}"
+    except (OSError, KeyError) as exc:
+        return None, [], f"Could not prepare answer ({type(exc).__name__})"
+    finally:
+        s.rollback()                               # no read transaction is held during inference
+    try:
+        result = marking_service.mark(req)
+    except Exception as exc:
+        return None, [], f"Marking service failed ({type(exc).__name__})"
+    try:
+        validate_result(req, result)
+        if result.route not in ("auto", "teacher"):
+            raise ValueError("unknown route")
+        texts = [result.model, result.model_version, result.reason, *(a.evidence for a in result.steps)]
+        if not all(isinstance(value, str) for value in texts):
+            raise ValueError("model metadata and evidence must be text")
+        result_data = {f.name: getattr(result, f.name) for f in fields(result) if f.name != "timings_ms"}
+        result_data.update(marks=str(result.marks) if result.marks is not None else None,
+                           max_marks=str(result.max_marks),
+                           steps=[{**asdict(a), "awarded": str(a.awarded)} for a in result.steps])
+        result_data = json.loads(json.dumps(result_data, allow_nan=False))
+    except (ValueError, TypeError, AttributeError):
+        return None, [], "Marking service returned an invalid result"
+    if result.route == "teacher":
+        return result_data, [], result.reason or "Marking service requested teacher review"
+    if not all(value.strip() for value in texts) or not result.threshold or result.confidence <= result.threshold:
+        return result_data, [], "Automatic result lacks evidence, model metadata or confidence above its threshold"
+    awards = {a.step_id: a.awarded for a in result.steps}
+    if set(awards) != {step.id for step in req.steps} or not awards or result.marks is None:
+        return result_data, [], "Automatic result does not decide every step"
+    for step in req.steps:
+        award = awards[step.id]
+        if (award not in (0, step.marks)
+                or (award and not step.carry_forward and any(not awards.get(p) for p in step.requires))):
+            return result_data, [], "Automatic result cannot be represented under the signed scheme"
+    return result_data, [[a.step_id, "award" if a.awarded else "no_award"] for a in result.steps], result.reason
+
+
+def mark_confirmed_region(s, booklet, region_id):
+    """Evaluate outside the write lock; apply the snapshot only if it is still current."""
+    with WRITE_LOCK:
+        s.expire_all()
+        region = s.get(Region, region_id)
+        if region is None:
+            return
+        st = load(s, booklet)
+        if (ctx := _auto_context(s, st, region)) is None:
+            return
+    result, decisions, reason = _review_result(s, st.scheme, ctx)
+    with WRITE_LOCK:
+        s.rollback()
+        s.expire_all()
+        region = s.get(Region, region_id)
+        if region is None or ctx != _auto_context(s, load(s, booklet), region):
+            return
+        execute(s, booklet, "ws_auto_mark", {
+            **ctx, "op_id": uuid4().hex, "route": "auto" if decisions else "teacher", "reason": reason,
+            "result": result, "decisions": decisions,
+        }, AUTO_MARK_ACTOR)
 
 
 def maths_version(model: str) -> str:

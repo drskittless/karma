@@ -8,9 +8,9 @@ from karma_web.db import Exam, QuestionRemark, RegionSuggestion, Transcription
 from karma_web.deps import _404, booklet_or_404, Cfg, DB, marking_state, Me, need, open_exam, region_for
 from karma_web.schemas import (AdjudicateIn, NotCountedIn, ReasonIn, ReferIn, RegionIn, RemarkIn, ResolveIn, StepIn,
                                SuggestionAcceptIn, TranscriptionIn, WsBase)
-from karma_web.state import audited, execute, load
+from karma_web.state import WRITE_LOCK, audited, execute, load
 from karma_web.views import _make_suggestions, _suggestion, _workspace
-from karma_web.workspace_ops import _evidence_for, create_region
+from karma_web.workspace_ops import _evidence_for, create_region, invalidate_auto_marks
 
 router = APIRouter()
 
@@ -49,11 +49,9 @@ def accept_suggestion(sid: int, body: SuggestionAcceptIn, u: Me, s: DB):
     if g.status != "open":
         raise HTTPException(409, f"suggestion already {g.status}")
     st = marking_state(s, g.booklet_id, u)
-    r = create_region(s, st, u, g.page_no, g.revision, (g.x, g.y, g.w, g.h), g.question_id, body.option_id,
-                      body.op_id, body.expected_revision, "region_accepted_from_suggestion",
-                      suggestion_id=g.id, evidence=g.evidence)
-    with audited(s):
-        g.status, g.decided_by, g.region_id = "accepted", u.username, r.id
+    create_region(s, st, u, g.page_no, g.revision, (g.x, g.y, g.w, g.h), g.question_id, body.option_id,
+                  body.op_id, body.expected_revision, "region_accepted_from_suggestion",
+                  suggestion_id=g.id, evidence=g.evidence)
     return _workspace(s, load(s, st.booklet))
 
 
@@ -62,9 +60,10 @@ def dismiss_suggestion(sid: int, u: Me, s: DB):
     need(u, "mark")
     g = s.get(RegionSuggestion, sid) or _404("suggestion")
     booklet_or_404(s, g.booklet_id, u)
-    if g.status != "open":
-        raise HTTPException(409, f"suggestion already {g.status}")
     with audited(s) as log:
+        s.refresh(g)
+        if g.status != "open":
+            raise HTTPException(409, f"suggestion already {g.status}")
         g.status, g.decided_by = "dismissed", u.username
         log.append(u.username, "region_suggestion_dismissed", suggestion_id=g.id, question_id=g.question_id)
     return _suggestion(g)
@@ -74,12 +73,17 @@ def dismiss_suggestion(sid: int, u: Me, s: DB):
 def remove_region(rid: int, body: ReasonIn, u: Me, s: DB):
     need(u, "relink")
     r, b = region_for(s, u, rid)
-    if r.removed_by:
-        raise HTTPException(409, "region already removed")
-    open_exam(s, b.exam_id)
-    with audited(s) as log:
-        r.removed_by, r.removed_reason = u.username, body.reason
-        log.append(u.username, "region_removed", booklet_id=b.booklet_id, region_id=r.id, reason=body.reason)
+    with WRITE_LOCK:
+        s.expire_all()
+        if r.removed_by:
+            raise HTTPException(409, "region already removed")
+        open_exam(s, b.exam_id)
+        st = load(s, b)
+        if (r.page_no, r.revision) in {(p.page_no, p.revision) for p in st.capture.current()}:
+            invalidate_auto_marks(s, st, r.question_id)
+        with audited(s) as log:
+            r.removed_by, r.removed_reason = u.username, body.reason
+            log.append(u.username, "region_removed", booklet_id=b.booklet_id, region_id=r.id, reason=body.reason)
     return _workspace(s, load(s, b))
 
 
