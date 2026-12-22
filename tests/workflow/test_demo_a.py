@@ -2,9 +2,12 @@
 from dataclasses import replace
 from unittest.mock import Mock
 
+from sqlalchemy import select
+
 from karma.contracts.fake import FakeMarkingService
 from karma.marking.workspace import AUTO_MARK_ACTOR
 from karma_web import autoscore, demo
+from karma_web.db import Operation
 from tests.test_auto_mark import _result, _toggle
 from tests.test_web_api import H, client, op, ready_booklet, region, settings, signoff, step  # noqa: F401
 
@@ -53,20 +56,37 @@ def test_demo_a_auto_mark_to_published_result(client, H, monkeypatch):
     assert workspace["referred"] == {"Q21": reason}
     assert workspace["result"]["questions"]["Q21"]["state"] == "referred"
     assert {m["question_id"] for m in workspace["marks"]} == {"Q22"}
-    assert signoff(client, H, bid).status_code == 409
-    assert client.post(publish_url, headers=H["admin"]).status_code == 409
+    requests = [call.args[0] for call in mark.call_args_list]        # one call per confirmed region
+    assert [r.question_id for r in requests] == ["Q22", "Q21"]
+    assert all(r.answer_image.startswith(b"\x89PNG") and r.answer_text is None for r in requests)
+    with client.app.state.sessions() as s:
+        operations = s.scalars(select(Operation).where(Operation.kind == "ws_auto_mark")).all()
+        stored = next(o.args["result"] for o in operations if o.args["question_id"] == "Q22")
+    assert (stored["model"], stored["model_version"]) == ("fake", "scripted-test")
+    assert (stored["threshold"], stored["confidence"]) == (.95, .99)
+    assert [(a["step_id"], a["evidence"], a["confidence"]) for a in stored["steps"]] == [
+        ("S1", "Visible work", .99), ("S2", "Visible work", .99)]
+    assert "timings_ms" not in stored
+    blocked = signoff(client, H, bid)
+    assert blocked.status_code == 409 and "unresolved questions: ['Q21']" in blocked.json()["detail"]["reasons"]
+    unpublished = client.post(publish_url, headers=H["admin"])
+    assert unpublished.status_code == 409 and "finalised evaluation" in unpublished.json()["detail"]
 
+    # The screen disables step buttons while referred: resolve first, then mark.
+    resolved = client.post(f"/api/booklets/{bid}/questions/Q21/resolve", headers=H["teacher"], json={
+        "op_id": op(), "expected_revision": workspace["revisions"]["Q21"], "note": "Teacher verified the scan",
+    })
+    assert resolved.status_code == 200, resolved.text
+    blocked = signoff(client, H, bid)                                  # resolved but still unmarked
+    assert blocked.status_code == 409 and "unresolved questions: ['Q21']" in blocked.json()["detail"]["reasons"]
     for step_id in ("A1", "A2", "A3"):
         graded = step(client, H, bid, "Q21", "A", step_id, "award")
         assert graded.status_code == 200, graded.text
-    resolved = client.post(f"/api/booklets/{bid}/questions/Q21/resolve", headers=H["teacher"], json={
-        "op_id": op(), "expected_revision": graded.json()["revisions"]["Q21"], "note": "Teacher verified the scan",
-    })
-    assert resolved.status_code == 200, resolved.text
     override = step(client, H, bid, "Q22", "A", "S2", "no_award", reason="Synthetic teacher correction")
     assert override.status_code == 200, override.text
     assert override.json()["result"]["unresolved"] == []
-    assert client.post(publish_url, headers=H["admin"]).status_code == 409
+    unpublished = client.post(publish_url, headers=H["admin"])
+    assert unpublished.status_code == 409 and "finalised evaluation" in unpublished.json()["detail"]
 
     signed = signoff(client, H, bid)
     assert signed.status_code == 200, signed.text
@@ -84,3 +104,9 @@ def test_demo_a_auto_mark_to_published_result(client, H, monkeypatch):
         ("S1", "1", AUTO_MARK_ACTOR),
         ("S2", "0", "teacher"),
     ]
+    assert [(s["step_id"], s["decision"], s["examiner"]) for s in questions["Q21"]["steps"]] == [
+        (step_id, "award", "teacher") for step_id in ("A1", "A2", "A3")]
+    assert mark.call_count == 2                      # nothing after region confirmation marks again
+    audit = client.get("/api/audit", headers=H["admin"], params={"booklet_id": booklet["booklet_id"]}).json()
+    assert audit["verified"] is True
+    assert [e["data"]["question_id"] for e in audit["entries"] if e["action"] == "auto_mark_recorded"] == ["Q22", "Q21"]
