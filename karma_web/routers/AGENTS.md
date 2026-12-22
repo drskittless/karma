@@ -16,6 +16,7 @@ Agent: see `.claude/agents/` for canonical roles.
 ## Invariants
 - Use permission dependencies and exam-scoped guards. Route/OpenAPI changes need reviewed golden updates.
 - Keep handler names stable. Preserve router inclusion order; mount the SPA catch-all last.
+- Results exports and sign-off receipts use `karma.export.format_marks` at the output boundary.
 
 ## Test
 - `uv run --frozen python -m pytest -q tests/test_route_inventory.py tests/test_web_api.py`
