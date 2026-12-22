@@ -295,7 +295,7 @@ class MathsMarker:
             return unit == wanted[value][1] or (unit is None and value in one_unit)
 
         def about(i, s):                    # `Amount = 1200` says nothing about the interest, whatever its value
-            return not labels[i].line or s.id in labels[i].steps
+            return not labels[i].steps or s.id in labels[i].steps
 
         shown = [f"{t} {u}" if u else t for (t, *_), u in zip(lines, units)]
         shown = [label.written + t[1:] if label.line else t for label, t in zip(labels, shown)]
@@ -332,7 +332,7 @@ class MathsMarker:
                 def unknown(j):             # a later line nobody can check that may state another final answer
                     if j <= first or explained[j] or unexplained[j]:
                         return False
-                    if labels[j].steps and s.id not in labels[j].steps and not labels[j].unclear and not any(ch.isnumeric() for ch in raw[j]):
+                    if labels[j].steps and s.id not in labels[j].steps and not labels[j].unclear:
                         return False            # `Amount = P + SI` says nothing about the interest
                     bare = _LABEL.sub("", raw[j].strip(), count=1)
                     unit = None

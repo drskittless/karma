@@ -18,8 +18,14 @@ _TEX_LABEL = re.compile(rf"(?:{_WRAPPER}|[A-Za-z.]|(?<=[A-Za-z])-(?=[A-Za-z])|{_
 _TEXT_LABEL = re.compile(r"(?:[A-Za-z.\s]|(?<=[A-Za-z])-(?=[A-Za-z]))+")
 _PREFIX = re.compile(r"\\\[|\\therefore(?![A-Za-z])|\\Rightarrow(?![A-Za-z])|[$∴⇒\s]")
 _NOTHING = re.compile(r"[\s:.$]*(?:\\\])?[\s$]*")
-# `l × b`, `2(l + b)` or `PRT/100`: letters joined by an operator, and one equals sign, so no value is stated
-_FORMULA = re.compile(r"[A-Za-z)}]\s*(?:[*×+]|\\times|\\cdot)\s*[({]?\s*[A-Za-z]|P\s*R\s*T")
+_BELOW = re.compile(r"[\d(√-]|\\(?:sqrt|[dt]?frac)")          # how a value on the line under a label may start
+# a formula is letters and operators only; the few numbers allowed are the usual constants (`2(l + b)`, `22/7`, `PRT/100`)
+_TEX_SIGN = re.compile(r"\\(times|cdot|div|pi|[dt]?frac|left|right)(?![A-Za-z])|\\\]")
+_CONSTANT = r"22\s*/\s*7(?![\d.])|(?<![\d.])[1-4](?![\d.])|(?<=[/{])\s*100(?![\d.])"
+_FORMULA = re.compile(rf"(?:[A-Za-zπ²³½*×·+/÷^(){{}}$.\s-]|{_CONSTANT})+")
+_VALUE = re.compile(r"\d\s*(?:[ckm]?m|k?g|s|h|[A-Za-z]{3,})(?![A-Za-z])|[A-Za-zπ)}²³]\s+\d|"
+                    r"(?<![A-Za-z])(?:is|not|or|rs|sq|units?|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[a-z]+teen|"
+                    r"(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand)(?![A-Za-z])", re.I)
 _FILLER = {"the", "a", "an", "its", "find", "finds", "finding", "calculate", "calculates", "calculating", "compute",
            "computes", "correct", "required"}
 _ARTICLE = {"the", "a", "an", "this", "that", "given"}
@@ -39,7 +45,6 @@ class Label(NamedTuple):
     steps: frozenset = frozenset()          # ids of the steps this line speaks about
     written: str = ""                       # the label as the student wrote it
     line: str = ""                          # the line with the label as one letter; empty when it cannot be read so
-    heading: bool = False                   # only names the step: `Area` on its own line
     unclear: bool = False                   # speaks about the step but may state a value nobody can check
 
 
@@ -108,10 +113,21 @@ def step_labels(req: MarkRequest) -> dict[str, set[str]]:
     return {step: {n for n in found if count[n] == 1} for step, found in names.items()}
 
 
+def _is_formula(right: str) -> bool:
+    """`l × b`, `2(l + b)` or `PRT/100`: working that states no value. Any doubt means it is not one."""
+    if len(right) > 400:
+        return False
+    text = _TEX_SIGN.sub(lambda m: {"pi": "π", "times": "×", "cdot": "·", "div": "÷"}.get(m[1], ""), re.sub(_WRAPPER, r"\1", right))
+    if not _FORMULA.fullmatch(text) or _VALUE.search(text):
+        return False
+    bare = re.sub(r"[\s$.]", "", text)
+    return len(bare) > 1 and (not bare.isalpha() or "π" in bare or not re.search("[aeiou]", bare, re.I)) and bool(re.search("[A-Za-zπ]", bare))
+
+
 def _mentions(text: str, names: set[str]) -> bool:
     letters = _squeeze(text)
     return any(re.search(r"(?<![A-Za-z])" + r"\.?\s?".join(n) + r"(?![A-Za-z])", text) if n in _SHORT
-               else len(n) > 3 and n in letters for n in names)
+               else n in letters if len(n) > 3 else re.search(rf"(?i)(?<![a-z]){n}(?![a-z])", text) for n in names)
 
 
 def read_label(text: str, latex: bool, labels: dict[str, set[str]], above: Label = Label()) -> Label:
@@ -126,8 +142,8 @@ def read_label(text: str, latex: bool, labels: dict[str, set[str]], above: Label
     while m := _PREFIX.match(text, start, start + 40):
         start = m.end()
     body, digits = text[start:], any(ch.isnumeric() for ch in text)
-    if above.steps and (body.startswith("=") or (above.heading and body[:1].isnumeric())):      # `= 90` under `Area = l × b`
-        return Label(above.steps, unclear=digits)
+    if above.steps and (body.startswith("=") or (not above.line and not above.unclear and _BELOW.match(body))):
+        return Label(above.steps, unclear=digits)               # `= 90` under `Area = l × b`
     m = (_TEX_LABEL if latex else _TEXT_LABEL).match(text, start, start + MAX_LABEL)
     if m:
         label = re.sub(_TEX_SPACE, " ", re.sub(_WRAPPER, r"\1", m[0])).strip()
@@ -135,10 +151,10 @@ def read_label(text: str, latex: bool, labels: dict[str, set[str]], above: Label
         steps = frozenset(s for s, names in labels.items()
                           if short in names & _SHORT.keys() or ("." not in label and _squeeze(label) in names))
         rest = text[m.end():]
-        if steps and _NOTHING.fullmatch(rest[:200]):            # a heading, such as `Area` on its own line
-            return Label(steps, heading=True)
+        if steps and _NOTHING.fullmatch(rest):            # a heading, such as `Area` on its own line
+            return Label(steps)
         if steps and rest.startswith("=") and not rest.startswith("=="):
-            if rest.count("=") == 1 and _FORMULA.search(rest[:400]):
+            if _is_formula(rest[1:]):
                 return Label(steps)
             return Label(steps, label, f"{text[:start]}{label[0].upper()} {rest}", unclear=True)
         if steps:

@@ -180,3 +180,41 @@ def test_ordinary_working_with_formulas_is_marked(answer):
     latex = "SI=\\frac{P \\times R \\times T}{100}\n=\\frac{5000 \\times 8 \\times 3}{100}\n=1200\nAmount=P+SI\n=5000+1200=6200"
     assert mark(INTEREST, latex, BOTH_Q, latex=True).marks == 2
     assert mark(AREA, r"Area=l \times b" + "\nArea=12.5 \\times 8=100cm^{2}", latex=True).marks == 1
+
+
+@pytest.mark.parametrize("answer", ["SI = P + I\n= 6200\nSI = 1200", "SI = 1200\nSI\n= 6200", "SI = P + I\n= 6200\nSI = 1200\nAmount = 6200",
+                                    "Amount = P*R*T/100\n= 1200\nAmount = 6200", "SI = 1200\nAmount = P+SI\n= 1200\nAmount = 6200",
+                                    "Amount\n= 1200\nSI\n= 6200", "SI = PRT/100\n= 1200\n= 6200"])
+def test_a_value_under_a_label_counts_only_for_that_step(answer):
+    assert mark(INTEREST, answer, BOTH_Q).marks is None
+    assert mark(INTEREST, answer.replace(" ", ""), BOTH_Q, latex=True).marks is None
+
+
+@pytest.mark.parametrize("line", ["l × b ⇒ 90", "l × b → 90", "l × b ≈ 90 cm^2", "l × b : 90", "l × b , 90", "l × b is 90", "l × b (90)", "l*b 90",
+                                  "l × b × 90", "90 (l × b)", "90 + a*b", "l × b ; 9 × 10", "l × b ≠ 100", "not l × b", "l × b 4", "4 cm", "4 rupees",
+                                  "ninety", "ten", "l × b = 90", "ninety + ten", "x"])
+def test_a_formula_that_states_a_value_is_not_skipped(line):
+    assert mark(AREA, f"Area = {line}\nArea = 100").marks is None
+
+
+@pytest.mark.parametrize("below", ["90", "90 cm^2", "⇒ 90", "(90)", "-90", "√8100"])
+@pytest.mark.parametrize("above", ["Area = l*b", "Area:"])
+def test_a_value_on_the_line_under_a_label_is_noticed(above, below):
+    assert mark(AREA, f"{above}\n{below}\nArea = 100").marks is None
+
+
+@pytest.mark.parametrize("name, before", [("Sum", "So sum = 90"), ("Sum", "Total sum = 90"), ("Sum", "Sum is not 100"), ("Sum", "90 = Sum"),
+                                          ("Sum", "2 Sum = 180"), ("Age", "Present age = 9"), ("Tax", "Tax to pay = 9")])
+def test_short_names_are_noticed_anywhere_on_a_line(name, before):
+    assert mark([(name, ("100",))], f"{before}\n{name} = 100").marks is None
+
+
+@pytest.mark.parametrize("name, formula", [
+    ("Area", "πr^2"), ("Area", "πr²"), ("Area", "side^2"), ("Area", "lb"), ("Area", "1/2 bh"), ("Area", "1/2 × b × h"), ("Area", "22/7 × r × r"),
+    ("Perimeter", "4a"), ("Perimeter", "4 × side"), ("Perimeter", "2l + 2b"), ("Perimeter", "2(l + b)"), ("Speed", "Distance/Time"),
+    ("Speed", "D/T"), ("Profit", "SP - CP"), ("Profit", "S.P. - C.P."), ("Curved surface area", "2πrh"), ("Volume", "πr²h"),
+    ("Volume", "lbh"), ("Interest", "prt/100"), ("Mean", "sum/number")])
+def test_ordinary_formulas_before_the_answer_are_skipped(name, formula):
+    assert mark([(name, ("100",))], f"{name} = {formula}\n= 100").marks == 1
+    tex = formula.replace(" ", "").replace("π", "\\pi ").replace("×", "\\times ").replace("²", "^{2}").replace("1/2", "\\frac{1}{2}")
+    assert mark([(name, ("100",))], f"{name.replace(' ', '')}={tex}\n=100", latex=True).marks == 1
