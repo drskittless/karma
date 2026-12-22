@@ -11,7 +11,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - `confidence`: `DEFAULT_THRESHOLD`, `MIN_TOKEN_WEIGHT`, `line_confidence`, `question_confidence`.
 - `choice`: `ChoiceMarker` (a `MarkingService` for one `mcq` step), `split_line`, `CHOICE_THRESHOLD`. `accepted` is the option letter, then optionally the option's value.
 - `service`: `QuestionMarker(maths, choice)`, which picks the marker by step kind.
-- `maths`: `MathsMarker` (a `MarkingService`), `MODEL`, `MODEL_VERSION`.
+- `maths`: `MathsMarker` (a `MarkingService`; `suggest=True` returns a teacher-routed total when every step was checked), `MODEL`, `MODEL_VERSION`.
 - `prompt`: `PROMPT_VERSION`, the `MAX_*_CHARS` caps, `PromptError`, `PromptTooLong`, `INSTRUCTION_PATTERN`, `sanitise`, `label_map`, `decision_schema`, `build_prompt`, `prompt_fits`, `addressed_to_marker`, `has_control_tokens`.
 - `spans`: `SpanMatch`, `normalise`, `verify_quote`, `keyword_overlap`, `scheme_word_share`.
 - `prose`: `ProseMarker`, `TheoryMarker`, `EnglishMarker` (`MarkingService`s with an injected reader and `LLMClient`), `MODEL`, `MODEL_VERSION`.

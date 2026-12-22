@@ -90,10 +90,11 @@ def _box(box):
 
 class MathsMarker:
     def __init__(self, reader: AnswerReader | None = None, *, threshold: float = DEFAULT_THRESHOLD,
-                 text_confidence: float = 1.0, max_lines: int = 60) -> None:
+                 text_confidence: float = 1.0, max_lines: int = 60, suggest: bool = False) -> None:
         if not 0.0 <= threshold <= 1.0 or not 0.0 <= text_confidence <= 1.0:
             raise ValueError("threshold and text_confidence must be between 0 and 1")
         self.reader, self.threshold, self.text_confidence, self.max_lines = reader, threshold, text_confidence, max_lines
+        self.suggest = suggest
 
     def _teacher(self, req: MarkRequest, reason: str, model: str = MODEL, steps=(), conf: float = 0.0,
                  timings=None) -> MarkResult:
@@ -169,6 +170,10 @@ class MathsMarker:
                               "every step evidenced above the threshold", model, MODEL_VERSION, self.threshold,
                               timings)
         why = "confidence below threshold" if all(s is _EV for s in status.values()) else "a step is not evidenced"
+        total = sum((a.awarded for a in awards), Fraction(0))
+        if self.suggest and total > 0 and _REF not in status.values():      # a part-read answer gets no suggestion
+            return MarkResult(req.question_id, "teacher", total, req.max_marks, conf, tuple(awards),
+                              why + ": the teacher marks", model, MODEL_VERSION, self.threshold, timings)
         zero = tuple(StepAward(a.step_id, Fraction(0), a.evidence, a.confidence, a.box) for a in awards)
         return self._teacher(req, why + ": the teacher marks", model, zero, conf, timings)
 

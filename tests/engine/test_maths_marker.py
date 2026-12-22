@@ -277,3 +277,23 @@ def test_a_large_costly_request_is_cut_off(monkeypatch):
     t0 = time.perf_counter()
     result = run(request(steps, 32, answer_text="\n".join(f"{n}*(a+b+c)^8/(d+f+g)^6" for n in range(2, 60))))
     assert result.route == "teacher" and time.perf_counter() - t0 < 30       # hours without the limit
+
+
+TWO = [step("S1", accepted=("2",)), step("S2", accepted=("7",))]
+
+
+def test_suggests_the_evidenced_part_when_every_step_was_checked():
+    result = run(request(TWO, 2, answer_text="x = 2"), suggest=True)
+    assert (result.route, result.marks) == ("teacher", 1) and [a.awarded for a in result.steps] == [1, 0]
+
+
+def test_no_suggestion_by_default_or_of_zero_or_when_a_step_could_not_be_checked():
+    assert run(request(TWO, 2, answer_text="x = 2")).marks is None
+    assert run(request(answer_text="x = 3"), suggest=True).marks is None
+    assert run(request(TWO, 2, answer_text="x = 2\nx = 3"), suggest=True).marks is None        # contradiction
+    assert run(request(answer_text="x = 2", or_group="G"), suggest=True).marks is None
+
+
+def test_suggests_when_only_the_confidence_is_low():
+    result = run(request(answer_text="x = 2"), suggest=True, text_confidence=0.5)
+    assert (result.route, result.marks) == ("teacher", 1)
