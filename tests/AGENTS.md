@@ -5,7 +5,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
 - Integrator (drskittless): `conftest.py`, `contracts/`, and the cross-lane tests `test_maths_stage.py`, `test_texteller_reader.py`, `test_paths.py`
-- Lane A (rajatgupta8845): `test_latex_linear.py`, `test_maths_limits.py`, `test_recognizers_lines.py`, `test_scoring.py`, `engine/` (when added)
+- Lane A (rajatgupta8845): `test_latex_linear.py`, `test_maths_limits.py`, `test_recognizers_lines.py`, `test_scoring.py`, `engine/`
 - Lane B (parthmehrotra-py): `test_acceptance.py`, `test_autoscore.py`, `test_config_limits.py`, `test_documents.py`, `test_exam_reader.py`, `test_markers.py`, `test_roles_workflow.py`, `test_route_inventory.py`, `test_scheme_marks.py`, `test_spa.py`, `test_web_api.py`, `golden/` (exclusive), `workflow/` (when added)
 
 ## Public API
@@ -19,6 +19,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Test
 - `uv run --frozen python -m pytest -q tests/test_acceptance.py` (narrow); full suite `uv run --frozen python -m pytest -q`.
+- Issue #13 regressions live in `test_acceptance.py` (release and export gates, receipt rounding) and `test_web_api.py` (signed scheme replay integrity and JSON/CSV rounding).
 
 ## Last verified
 - 2026-12-22; owners checked against ownership list.

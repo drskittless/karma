@@ -181,7 +181,7 @@ def machine_review(bid: int, u: Me, s: DB):
     views = processing.page_views(s, b.id)
     rows = s.scalars(select(MachineScore).where(MachineScore.booklet_id == b.id).order_by(MachineScore.id)).all()
     row = autoscore.active_scheme(s, b.exam_id)
-    scheme = schemes_io.load(row.doc, row.author, row.status, row.reviewer, row.signer) if row else None
+    scheme = schemes_io.load(row.doc, row.author, row.status, row.reviewer, row.signer, row.fingerprint) if row else None
     stale = bool(rows) and row is not None and any(r.scheme_id != row.id for r in rows)
     items = []
     for r in rows:
