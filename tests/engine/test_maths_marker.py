@@ -258,3 +258,22 @@ def test_line_confidence():
 
 def test_question_confidence():
     assert question_confidence([0.995, 0.99, 1.0]) == 0.99 and question_confidence([]) == 0.0
+
+
+def test_checking_stops_at_the_time_limit_and_refers_the_whole_question(monkeypatch):
+    from karma.automark import maths as marker
+    monkeypatch.setattr(marker, "CHECK_SECONDS", -1.0)
+    result = run(request())
+    assert (result.route, result.marks) == ("teacher", None) and "time allowed" in result.reason
+
+
+def test_a_large_costly_request_is_cut_off(monkeypatch):
+    import time
+
+    from karma.automark import maths as marker
+    monkeypatch.setattr(marker, "CHECK_SECONDS", 0.5)
+    values = tuple(f"(a+{k}*c)/(d+g)" for k in range(2, 10))
+    steps = [step(f"S{n}", accepted=values, kind="maths_expr") for n in range(32)]
+    t0 = time.perf_counter()
+    result = run(request(steps, 32, answer_text="\n".join(f"{n}*(a+b+c)^8/(d+f+g)^6" for n in range(2, 60))))
+    assert result.route == "teacher" and time.perf_counter() - t0 < 30       # hours without the limit

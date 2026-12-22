@@ -14,8 +14,13 @@ from .protocols import AnswerReader
 
 MODEL = "karma-maths-marker"
 MODEL_VERSION = "maths-marker-2"
+CHECK_SECONDS = 5.0                         # per answer: untrusted text must not keep the checker busy for hours
 _KINDS = ("maths_value", "maths_expr")
 _EV, _NOT, _REF = maths.Status.EVIDENCED, maths.Status.NOT_EVIDENCED, maths.Status.REFER
+
+
+class _OutOfTime(Exception):
+    """Checking took too long. The whole question is referred: a skipped line could hide a contradiction."""
 
 
 def _clip(text: str) -> str:
@@ -150,7 +155,12 @@ class MathsMarker:
         if reason or not lines or len(lines) > self.max_lines or not any(_parses(t.removeprefix("=")) for t, *_ in lines):
             return self._teacher(req, reason or "answer not readable as checkable maths", model,
                                  timings={"read": ms(t0, t1), "check": 0, "total": ms(t0, t1)})
-        awards, status = self._check(req, lines)
+        try:
+            awards, status = self._check(req, lines)
+        except _OutOfTime:
+            t2 = time.perf_counter()
+            return self._teacher(req, "too much to check in the time allowed", model,
+                                 timings={"read": ms(t0, t1), "check": ms(t1, t2), "total": ms(t0, t2)})
         conf = question_confidence(a.confidence for a in awards)
         t2 = time.perf_counter()
         timings = {"read": ms(t0, t1), "check": ms(t1, t2), "total": ms(t0, t2)}
@@ -167,11 +177,16 @@ class MathsMarker:
         steps = req.steps
         raw = [r for *_, r in lines]
         lines = [(t[1:].strip() if t.startswith("=") else t, c, b) for t, c, b, _ in lines]   # "=118" continues the line above
-        cache = {}
+        cache, deadline = {}, time.monotonic() + CHECK_SECONDS
+
+        def in_time():
+            if time.monotonic() > deadline:
+                raise _OutOfTime
 
         def verdict(i, value, method):
             key = (i, value, method)
             if key not in cache:
+                in_time()
                 cache[key] = _verify(lines[i][0], value, method)
             return cache[key]
 
@@ -188,6 +203,7 @@ class MathsMarker:
                 first = min(h[1] for h in hits)
 
                 def conflicts(j):           # an unexplained line that disagrees with the evidencing line
+                    in_time()
                     theirs = _symbols(lines[j][0])
                     if j > first:               # `120`, `h = 120`, `120 m`, `2x+1 = 11`: it may be the final answer
                         return bool(mine & theirs) or not theirs or _says_something(raw[j]) or lines[j][1] < self.threshold
@@ -199,6 +215,7 @@ class MathsMarker:
                 def unknown(j):             # a later line nobody can check that may state another final answer
                     if j <= first or explained[j] or unexplained[j]:
                         return False
+                    in_time()
                     bare = _LABEL.sub("", raw[j].strip(), count=1)
                     if any(_verify(bare, v, "") is _EV for t in steps for v in t.accepted):
                         return False            # "answer 118" repeats the accepted value
