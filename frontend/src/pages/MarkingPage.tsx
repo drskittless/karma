@@ -27,6 +27,7 @@ export default function MarkingPage() {
   const [saved, setSaved] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
   const [referredOnly, setReferredOnly] = useState(false);
+  const [held, setHeld] = useState<{ booklet: number; qid: string } | null>(null);
   const referralFilter = useRef<HTMLInputElement>(null);
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
 
@@ -59,12 +60,18 @@ export default function MarkingPage() {
 
   if (!ws || !qid) return <ErrorBanner error={error} />;
   const reading = curPage && booklet.doc?.page_details.find((p) => p.page_no === curPage.page_no && p.revision === curPage.revision);
-  const openSugs = sugs.filter((s) => s.status === "open");
   const qs = ws.scheme.questions;
   const referred = qs.filter((x) => ws.result.questions[x.id].state === "referred");
-  const queue = referredOnly ? referred : qs;
+  // "Referred only" holds the open question after its flag clears, until the teacher moves on.
+  const queue = referredOnly ? qs.filter((x) => referred.includes(x) || (held?.booklet === ws.booklet.id && held.qid === x.id)) : qs;
   const inQueue = (item: { question_id: string }) => queue.some((x) => x.id === item.question_id);
+  const openSugs = sugs.filter((s) => s.status === "open" && (!referredOnly || inQueue(s)));
   const q = queue.find((x) => x.id === qid) ?? queue[0] ?? qs[0];
+  if (referredOnly && referred.includes(q) && (held?.booklet !== ws.booklet.id || held.qid !== q.id)) {
+    setHeld({ booklet: ws.booklet.id, qid: q.id });
+    setQid(q.id);
+    if (q.id !== qid) setOptionForDraw(q.options[0].id);
+  }
   const pages: Page[] = ws.booklet.pages.filter((p) => p.current).sort((a, b) => a.page_no - b.page_no);
   const canMark = can(user, "mark");
   const qi = queue.indexOf(q);
@@ -86,6 +93,9 @@ export default function MarkingPage() {
   const mixed = marked.filter((r) => auto[r.question_id]).length - fullyAuto;
   const evidence = auto[q.id];
   const { service_ms, timed_runs } = ws.automation;
+  const seconds = service_ms === null ? null : Number((service_ms / 1000).toPrecision(3));
+  const computeTime = service_ms === null || seconds === null ? "Unavailable" : seconds < 0.001 ? "under 0.001 s" : seconds < 60 ? `${seconds} s`
+    : `${Math.floor(Math.round(service_ms / 1000) / 60)} min ${Math.round(service_ms / 1000) % 60} s`;
   const pct = qs.length ? Math.round((done / qs.length) * 100) : 0;
   const nextStep = (d: "award" | "no_award") => {
     const r = ws.result.questions[q.id];
@@ -102,8 +112,9 @@ export default function MarkingPage() {
     catch (e) { setError((e as Error).message); }
   };
   keyRef.current = (e: KeyboardEvent) => {
-    const tag = (e.target as HTMLElement)?.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.ctrlKey || e.metaKey || e.altKey) return;
+    const el = e.target as HTMLInputElement;
+    const tag = el?.tagName;
+    if ((tag === "INPUT" && el.type !== "checkbox") || tag === "TEXTAREA" || tag === "SELECT" || e.ctrlKey || e.metaKey || e.altKey) return;
     if (queue.length === 0) return;
     if (e.key === "n" || e.key === "]") go(1);
     else if (e.key === "p" || e.key === "[") go(-1);
@@ -142,6 +153,7 @@ export default function MarkingPage() {
           <label className="inline-flex items-center gap-1.5 font-medium text-slate-800">
             <input ref={referralFilter} type="checkbox" checked={referredOnly} onChange={(e) => {
               setReferredOnly(e.target.checked);
+              setHeld(null);
               setDraw(false);
               setSel(null);
               setTab("scheme");
@@ -161,7 +173,7 @@ export default function MarkingPage() {
           <span>Fully AI-marked <b>{fullyAuto} of {qs.length} questions</b></span>
           <span>Mixed AI and teacher <b>{mixed}</b></span>
           <span>Teacher-marked <b>{marked.length - fullyAuto - mixed}</b></span>
-          <span>Recorded auto-mark compute <b>{service_ms === null ? "Unavailable" : `${(service_ms / 1000).toPrecision(3)} s · ${timed_runs} run${timed_runs === 1 ? "" : "s"}`}</b></span>
+          <span>Recorded auto-mark compute <b>{service_ms === null ? computeTime : `${computeTime} · ${timed_runs} run${timed_runs === 1 ? "" : "s"}`}</b></span>
         </div>
         {help && <p className="mt-1 text-xs text-slate-600">Keys: <b>N</b> or <b>]</b> next question · <b>P</b> or <b>[</b> previous · <b>A</b> award next undecided step · <b>X</b> no award for next undecided step · <b>D</b> draw answer region · <b>?</b> show/hide. Keys are ignored while you type.</p>}
       </div>
@@ -263,7 +275,7 @@ export default function MarkingPage() {
         <section className="max-h-[85vh] min-h-[480px] overflow-auto xl:max-h-none xl:min-h-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
           {evidence && (
             <details key={q.id} className="mb-3 rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-sm text-indigo-950">
-              <summary className="cursor-pointer font-semibold">{isFullyAuto(q) ? "AI-marked" : "AI decisions on some steps"}</summary>
+              <summary className="cursor-pointer font-semibold">{isFullyAuto(q) ? "AI-marked" : ws.result.questions[q.id].state === "marked" ? "AI decisions on some steps" : "AI decisions"}</summary>
               <p className="mt-2 break-words">{evidence.reason}</p>
               <ul className="mt-2 space-y-1">
                 {evidence.steps.map((step) => (

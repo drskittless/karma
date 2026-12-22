@@ -225,7 +225,8 @@ def _automation(st: BookletState, result: dict) -> dict:
     questions = {}
     for op in reversed(st.auto_mark_ops.values()):
         qid, option_id = op["question_id"], op["option_id"]
-        if op["route"] != "auto" or qid in questions or result["questions"][qid]["option_id"] != option_id:
+        shown = result["questions"][qid]["option_id"]          # None while referred or not counted
+        if op["route"] != "auto" or qid in questions or (shown is not None and shown != option_id):
             continue
         active_steps = []
         for award in op["result"]["steps"]:

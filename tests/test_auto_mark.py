@@ -298,3 +298,20 @@ def test_auto_mark_waits_for_a_complete_released_booklet(client, H, monkeypatch,
     w = response.json()
     assert calls == [] and _auto_operations(client) == []
     assert w["marks"] == [] and w["referred"] == {}
+
+
+def test_referred_question_keeps_evidence_for_active_ai_steps(client, H, monkeypatch):
+    e, b = ready_booklet(client, H)
+    bid = b["id"]
+    assert _toggle(client, H, e, True).status_code == 200
+    monkeypatch.setattr(autoscore, "marking_service", FakeMarkingService({"Q22": _result()}))
+    marked = region(client, H, bid, "Q22", "A", page=2).json()
+    referred = client.post(f"/api/booklets/{bid}/questions/Q22/refer", headers=H["teacher"], json={
+        "op_id": "refer-synthetic", "expected_revision": marked["revisions"]["Q22"], "reason": "Check again"})
+    assert referred.status_code == 200, referred.text
+    w = ws(client, H, bid)
+    assert w["result"]["questions"]["Q22"]["option_id"] is None
+    assert w["automation"]["questions"] == marked["automation"]["questions"]
+    overridden = step(client, H, bid, "Q22", "A", "S2", "no_award")
+    assert overridden.status_code == 200, overridden.text
+    assert [s["step_id"] for s in overridden.json()["automation"]["questions"]["Q22"]["steps"]] == ["S1"]

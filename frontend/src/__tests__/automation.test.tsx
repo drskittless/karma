@@ -3,7 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { ReactNode } from "react";
-import { api, type Exam, type Role } from "../lib/api";
+import { api, type Exam, type Role, type Workspace } from "../lib/api";
 import { AuthProvider } from "../lib/auth";
 import ExamPage from "../pages/ExamPage";
 import MarkingPage from "../pages/MarkingPage";
@@ -70,7 +70,136 @@ it("shows active AI evidence and keeps teacher review within the referral queue"
   expect(screen.getByRole("button", { name: /Save & next/ })).toBeDisabled();
   expect(screen.getByRole("button", { name: /Finalise & submit/ })).toBeDisabled();
   await userEvent.click(screen.getByRole("button", { name: "Resolve flag" }));
-  expect(await screen.findByText("No questions are currently referred.")).toBeInTheDocument();
+  // The resolved question stays open until the teacher moves on or toggles the filter.
+  expect(await screen.findByRole("checkbox", { name: "Referred only (0)" })).toBeChecked();
+  expect(screen.getByRole("button", { name: "Q21" })).toHaveAttribute("aria-current", "true");
+  expect(screen.queryByRole("button", { name: "Q22" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Previous/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /Save & next/ })).toBeDisabled();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Referred only (0)" }));
+  await userEvent.click(screen.getByRole("checkbox", { name: "Referred only (0)" }));
+  expect(screen.getByText("No questions are currently referred.")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Show all questions" }));
   expect(screen.getByRole("button", { name: "Q22" })).toBeInTheDocument();
+});
+
+it("keeps a resolved referral open for marking until the teacher moves on", async () => {
+  const base = workspace();
+  const [q21, q22] = base.scheme.questions;
+  const scheme = { ...base.scheme, questions: [q21, q22, { ...q22, id: "Q23" }] };
+  const snapshot = (q21State: "referred" | "pending") => workspace({
+    scheme,
+    revisions: { Q21: 3, Q22: 0, Q23: 1 },
+    referred: q21State === "referred" ? { Q21: "Unreadable", Q23: "Unreadable" } : { Q23: "Unreadable" },
+    regions: [{ id: 1, question_id: "Q21", option_id: "A", page_no: 1, revision: 1, box: [0, 0, 1, 1],
+      stale: false, removed: false, transcription: null, machine_reading: null }],
+    result: { ...base.result, unresolved: ["Q21", "Q22", "Q23"], questions: {
+      Q21: { ...base.result.questions.Q21, state: q21State },
+      Q22: base.result.questions.Q22,
+      Q23: { ...base.result.questions.Q22, question_id: "Q23", state: "referred" },
+    } },
+  });
+  vi.spyOn(api, "workspace").mockResolvedValue(snapshot("referred"));
+  vi.spyOn(api, "suggestions").mockResolvedValue([]);
+  vi.spyOn(api, "health").mockResolvedValue({ ok: true, machine_reading: "off" });
+  vi.spyOn(api, "resolve").mockResolvedValue(snapshot("pending"));
+  const decide = vi.spyOn(api, "decide").mockResolvedValue(snapshot("pending"));
+  vi.spyOn(window, "prompt").mockReturnValue("Readable on review");
+  renderRoute("teacher", "/booklets/7/mark", <MarkingPage />);
+  const award = () => screen.getAllByRole("button", { name: /✓ Award/ })[0];
+
+  await userEvent.click(await screen.findByRole("checkbox", { name: "Referred only (2)" }));
+  expect(award()).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Resolve flag" }));
+  expect(await screen.findByRole("checkbox", { name: "Referred only (1)" })).toBeChecked();
+  expect(screen.getByRole("button", { name: "Q21" })).toHaveAttribute("aria-current", "true");
+  expect(award()).toBeEnabled();
+
+  await userEvent.click(award());
+  expect(decide).toHaveBeenCalledWith(7, expect.objectContaining({ question_id: "Q21", step_id: "A1" }));
+  expect(screen.getByRole("button", { name: "Q21" })).toHaveAttribute("aria-current", "true");
+
+  await userEvent.click(screen.getByRole("button", { name: /Save & next/ }));
+  expect(screen.getByRole("button", { name: "Q23" })).toHaveAttribute("aria-current", "true");
+  expect(screen.queryByRole("button", { name: "Q21" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Q22" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Previous/ })).toBeDisabled();
+});
+
+function mockApi(w: Workspace) {
+  vi.spyOn(api, "workspace").mockResolvedValue(w);
+  vi.spyOn(api, "suggestions").mockResolvedValue([]);
+  vi.spyOn(api, "health").mockResolvedValue({ ok: true, machine_reading: "off" });
+}
+
+it("starts from the first option when the filter moves to another OR question, else keeps the choice", async () => {
+  const base = workspace();
+  const [q21, q22] = base.scheme.questions;
+  mockApi(workspace({
+    scheme: { ...base.scheme, questions: [q21, q22, { ...q21, id: "Q23" }] },
+    revisions: { Q21: 3, Q22: 0, Q23: 1 },
+    result: { ...base.result, questions: {
+      ...base.result.questions, Q23: { ...base.result.questions.Q21, question_id: "Q23", state: "referred" },
+    } },
+  }));
+  renderRoute("teacher", "/booklets/7/mark", <MarkingPage />);
+  const option = () => screen.getByRole("combobox", { name: "Option for region" });
+  const filter = () => screen.getByRole("checkbox", { name: "Referred only (1)" });
+
+  await screen.findByRole("button", { name: "Q23" });
+  await userEvent.selectOptions(option(), "B");
+  await userEvent.click(filter());
+  expect(screen.getByRole("button", { name: "Q23" })).toHaveAttribute("aria-current", "true");
+  expect(option()).toHaveValue("A");
+
+  await userEvent.click(filter());
+  await userEvent.selectOptions(option(), "B");
+  await userEvent.click(filter());
+  expect(option()).toHaveValue("B");
+});
+
+it("keeps shortcuts working on a focused checkbox but not while typing", async () => {
+  const w = workspace();
+  w.result.questions.Q21.state = "referred";
+  w.result.questions.Q22.state = "referred";
+  mockApi(w);
+  renderRoute("teacher", "/booklets/7/mark", <MarkingPage />);
+  const current = (name: string) => expect(screen.getByRole("button", { name })).toHaveAttribute("aria-current", "true");
+
+  const filter = await screen.findByRole("checkbox", { name: "Referred only (2)" });
+  await userEvent.click(filter);
+  expect(filter).toHaveFocus();
+  await userEvent.keyboard("n");
+  current("Q22");
+  await userEvent.keyboard("p");
+  current("Q21");
+  await userEvent.type(screen.getByRole("textbox"), "n");
+  current("Q21");
+  screen.getByRole("combobox", { name: "Option for region" }).focus();
+  await userEvent.keyboard("n");
+  current("Q21");
+  filter.focus();
+  await userEvent.keyboard(" ");
+  expect(filter).not.toBeChecked();
+});
+
+it("shows only queued suggestions, evidence on a referred question and long compute times", async () => {
+  const w = workspace({ automation: { questions: { Q22: { reason: "Matched", steps: [
+    { step_id: "S1", evidence: "Visible calculation", awarded: "1" },
+  ] } }, service_ms: 1_200_000, timed_runs: 1 } });
+  w.result.questions.Q22.state = "referred";
+  mockApi(w);
+  const suggestion = (id: number, question_id: string, page_no: number) => ({
+    id, question_id, page_no, revision: 1, box: [0, 0, 1, 1] as [number, number, number, number], evidence: "Q", status: "open" as const, decided_by: null, region_id: null,
+  });
+  vi.spyOn(api, "suggestions").mockResolvedValue([suggestion(1, "Q21", 3), suggestion(2, "Q22", 2)]);
+  renderRoute("teacher", "/booklets/7/mark", <MarkingPage />);
+
+  expect(await screen.findByText("20 min 0 s · 1 run")).toBeInTheDocument();
+  expect(screen.getByText(/2 suggested region/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Referred only (1)" }));
+  expect(screen.getByText(/1 suggested region/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "3" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "2" })).toBeInTheDocument();
+  expect(screen.getByText("AI decisions")).toBeInTheDocument();
 });
