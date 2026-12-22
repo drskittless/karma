@@ -38,6 +38,8 @@ _UPRIGHT = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180, 4
 def _check_access(request: Request) -> None:
     with request.app.state.sessions() as s:
         need(current_user(s, request.headers.get("authorization")), "review_answers")
+    if _one_at_a_time.locked():             # refuse before reading tens of megabytes; mark_question checks again
+        raise HTTPException(503, "another answer is being marked; try again shortly")
 
 
 class _MarkQuestionRoute(APIRoute):
@@ -84,6 +86,11 @@ def _answer_png(encoded: str, limit: int) -> bytes:
         data = base64.b64decode(encoded, validate=True)
     except ValueError:
         raise HTTPException(422, "answer_image must be a base64-encoded PNG or JPEG") from None
+    return upright_png(data, limit)
+
+
+def upright_png(data: bytes, limit: int) -> bytes:
+    """The upload as an upright RGB PNG on white paper, or a 413 or 422 HTTPException."""
     if len(data) > limit:
         raise HTTPException(413, "answer image is too large")
     try:
