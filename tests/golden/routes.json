@@ -480,6 +480,14 @@
   true
  ],
  [
+  "/api/mark-question",
+  [
+   "POST"
+  ],
+  "mark_question",
+  true
+ ],
+ [
   "/api/me",
   [
    "GET"

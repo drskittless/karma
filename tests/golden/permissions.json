@@ -642,6 +642,16 @@
   ],
   "role_checks": []
  },
+ "POST /api/mark-question": {
+  "guards": [
+   "need"
+  ],
+  "handler": "mark_question",
+  "need": [
+   "review_answers"
+  ],
+  "role_checks": []
+ },
  "POST /api/regions/{rid}/machine-reading": {
   "guards": [
    "need",

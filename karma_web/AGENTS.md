@@ -9,6 +9,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Public API
 - `api.create_app`, `config.Settings`, `state.execute`/`load`/`audited`/`BookletState`, `db.make_engine`/`make_sessionmaker` and ORM models, `deps` guards (`current_user`, `need`, `exam_for`), `processing.Jobs`, `autoscore.score_booklet`, `reading.read_region`, `migrate.upgrade`.
+- Demo C validates standalone schemes and answers before calling MarkingService. It displays marks as strings and does not access booklet state.
 
 ## Depends on
 - `karma` rules, `karma_ml.hwr` readers (via `reading.py`), SQLAlchemy, FastAPI.

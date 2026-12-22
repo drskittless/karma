@@ -445,6 +445,333 @@
     "title": "MachineDecideIn",
     "type": "object"
    },
+   "MarkQuestionIn": {
+    "additionalProperties": false,
+    "properties": {
+     "answer_image": {
+      "anyOf": [
+       {
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Base64-encoded PNG",
+      "title": "Answer Image"
+     },
+     "answer_text": {
+      "anyOf": [
+       {
+        "maxLength": 20000,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Answer Text"
+     },
+     "max_marks": {
+      "anyOf": [
+       {
+        "maximum": 1000000000000.0,
+        "minimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "maxLength": 24,
+        "pattern": "^[0-9]+(?:\\.[0-9]+|/[1-9][0-9]*)?$",
+        "type": "string"
+       }
+      ],
+      "title": "Max Marks"
+     },
+     "option_id": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Option Id"
+     },
+     "or_group": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Or Group"
+     },
+     "question_id": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Question Id",
+      "type": "string"
+     },
+     "question_text": {
+      "maxLength": 20000,
+      "minLength": 1,
+      "title": "Question Text",
+      "type": "string"
+     },
+     "steps": {
+      "items": {
+       "$ref": "#/components/schemas/MarkQuestionStepIn"
+      },
+      "maxItems": 32,
+      "minItems": 1,
+      "title": "Steps",
+      "type": "array"
+     },
+     "subject": {
+      "enum": [
+       "maths",
+       "theory",
+       "english"
+      ],
+      "title": "Subject",
+      "type": "string"
+     }
+    },
+    "required": [
+     "question_id",
+     "subject",
+     "question_text",
+     "max_marks",
+     "steps"
+    ],
+    "title": "MarkQuestionIn",
+    "type": "object"
+   },
+   "MarkQuestionOut": {
+    "properties": {
+     "confidence": {
+      "title": "Confidence",
+      "type": "number"
+     },
+     "marks": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Marks"
+     },
+     "max_marks": {
+      "title": "Max Marks",
+      "type": "string"
+     },
+     "model": {
+      "title": "Model",
+      "type": "string"
+     },
+     "model_version": {
+      "title": "Model Version",
+      "type": "string"
+     },
+     "question_id": {
+      "title": "Question Id",
+      "type": "string"
+     },
+     "reason": {
+      "title": "Reason",
+      "type": "string"
+     },
+     "route": {
+      "enum": [
+       "auto",
+       "teacher"
+      ],
+      "title": "Route",
+      "type": "string"
+     },
+     "steps": {
+      "items": {
+       "$ref": "#/components/schemas/MarkQuestionStepOut"
+      },
+      "title": "Steps",
+      "type": "array"
+     },
+     "threshold": {
+      "title": "Threshold",
+      "type": "number"
+     },
+     "timings": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "title": "Timings",
+      "type": "object"
+     }
+    },
+    "required": [
+     "question_id",
+     "marks",
+     "max_marks",
+     "confidence",
+     "route",
+     "steps",
+     "reason",
+     "model",
+     "model_version",
+     "threshold",
+     "timings"
+    ],
+    "title": "MarkQuestionOut",
+    "type": "object"
+   },
+   "MarkQuestionStepIn": {
+    "additionalProperties": false,
+    "properties": {
+     "accepted": {
+      "items": {
+       "maxLength": 512,
+       "type": "string"
+      },
+      "maxItems": 8,
+      "title": "Accepted",
+      "type": "array"
+     },
+     "carry_forward": {
+      "default": false,
+      "title": "Carry Forward",
+      "type": "boolean"
+     },
+     "check_method": {
+      "default": "",
+      "maxLength": 128,
+      "title": "Check Method",
+      "type": "string"
+     },
+     "description": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "Description",
+      "type": "string"
+     },
+     "id": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "maths_value",
+       "maths_expr",
+       "point",
+       "mcq",
+       "exact"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "marks": {
+      "anyOf": [
+       {
+        "maximum": 1000000000000.0,
+        "minimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "maxLength": 24,
+        "pattern": "^[0-9]+(?:\\.[0-9]+|/[1-9][0-9]*)?$",
+        "type": "string"
+       }
+      ],
+      "title": "Marks"
+     },
+     "requires": {
+      "items": {
+       "maxLength": 64,
+       "minLength": 1,
+       "type": "string"
+      },
+      "maxItems": 32,
+      "title": "Requires",
+      "type": "array"
+     }
+    },
+    "required": [
+     "id",
+     "description",
+     "marks",
+     "kind"
+    ],
+    "title": "MarkQuestionStepIn",
+    "type": "object"
+   },
+   "MarkQuestionStepOut": {
+    "properties": {
+     "awarded": {
+      "title": "Awarded",
+      "type": "string"
+     },
+     "box": {
+      "anyOf": [
+       {
+        "maxItems": 4,
+        "minItems": 4,
+        "prefixItems": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         },
+         {
+          "type": "number"
+         }
+        ],
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Box"
+     },
+     "confidence": {
+      "title": "Confidence",
+      "type": "number"
+     },
+     "evidence_text": {
+      "title": "Evidence Text",
+      "type": "string"
+     },
+     "step": {
+      "title": "Step",
+      "type": "string"
+     }
+    },
+    "required": [
+     "step",
+     "awarded",
+     "evidence_text",
+     "confidence",
+     "box"
+    ],
+    "title": "MarkQuestionStepOut",
+    "type": "object"
+   },
    "NotCountedIn": {
     "properties": {
      "counted": {
@@ -4572,6 +4899,63 @@
      }
     },
     "summary": "Machine Decide"
+   }
+  },
+  "/api/mark-question": {
+   "post": {
+    "description": "Mark one standalone answer. For example, send subject `maths`, question_id `Q1`,\nquestion_text `2 + 2?`, max_marks `1`, steps `[{\"id\":\"s1\",\"description\":\"Sum\",\"kind\":\"exact\",\"marks\":1,\n\"accepted\":[\"4\"]}]`, and answer_text `4`. Alternatively send answer_image as a base64 PNG.\nUse integer, decimal-string, or fraction-string marks in the request.",
+    "operationId": "mark_question_api_mark_question_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MarkQuestionIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MarkQuestionOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Mark Question"
    }
   },
   "/api/me": {
