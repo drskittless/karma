@@ -47,7 +47,7 @@ def assert_teacher(result):
 def test_text_answer_auto_marks():
     result = run(request())
     assert result.route == "auto" and result.marks == 1 and result.steps[0].evidence.startswith("evidenced")
-    assert result.model_version == "maths-marker-2" and set(result.timings_ms) == {"read", "check", "total"}
+    assert result.model_version == "maths-marker-3" and set(result.timings_ms) == {"read", "check", "total"}
 
 
 def test_three_step_chain_auto():
@@ -282,7 +282,7 @@ def test_a_large_costly_request_is_cut_off(monkeypatch):
 AREA = [step(accepted=("616 cm^2",))]
 
 
-@pytest.mark.parametrize("answer", ["= 44 × 14\n= 616 cm^2", "616cm^2", r"\[=616 \mathrm{~cm}^{2}\]", r"\[= \frac{1232}{2} \text{ cm}^{2}\]"])
+@pytest.mark.parametrize("answer", ["= 44 × 14\n= 616 cm^2", "616cm^2", r"\[=616 \mathrm{~cm}^{2}\]", r"\[=616 \, \mathrm{cm}^{2}\]", r"\[=616cm^{2}\]", r"\[= \frac{1232}{2} \text{ cm}^{2}\]"])
 def test_the_right_unit_is_marked(answer):
     result = run(request(AREA, answer_text=answer))
     assert result.route == "auto" and "u_" not in result.steps[0].evidence
@@ -302,3 +302,39 @@ def test_a_scheme_can_accept_the_value_with_or_without_its_unit():
 
 def test_unit_letters_inside_algebra_are_left_alone():
     assert run(request([step(accepted=("c*m",), kind="maths_expr")], answer_text="c m")).route == "auto"
+
+
+def test_a_costly_later_line_is_cut_off_too(monkeypatch):
+    import time
+
+    from karma.automark import maths as marker
+    monkeypatch.setattr(marker, "CHECK_SECONDS", 0.5)
+    steps = [step()] + [step(f"T{n}", accepted=tuple(str(100 * n + k) for k in range(8))) for n in range(1, 32)]
+    t0 = time.perf_counter()
+    result = run(request(steps, 32, answer_text="x = 2\nAns 29*(a+b+c)^8/(d+f+g)^6"))
+    assert result.route == "teacher" and time.perf_counter() - t0 < 10
+
+
+@pytest.mark.parametrize("accepted, answer", [
+    (("5 m 30 cm",), "30 m 5 cm"), (("5 m 30 cm",), "150 cm m"), (("5 kg 200 g",), "200 kg 5 g"), (("5 m 30 s",), "30 m 5 s"),
+    (("2 km 500 m",), "500 km 2 m"), (("5 m 30 cm",), r"\[30 \mathrm{~m} 5 \mathrm{~cm}\]"), (("616 cm",), "308 cm 2"),
+    (("616 m^2",), "616 m m"), (("0 cm",), "0 kg"), (("616 cm^2",), "616 u_2^2"), (("616 cm^2",), "616 cm2"),
+    (("616 cm^2",), r"\[616 cm2\]"), (("616 cm^2",), r"\[616 u_{2}^{2}\]"), (("616 m^2",), r"\[616 m m\]"),
+    (("17.5", "17.5 cm"), "17.5\nkg"), (("17.5", "17.5 cm"), "17.5 cm\nmm"), (("17.5", "17.5 cm"), "17.5 kg\n17.5"),
+    (("17.5", "17.5 cm"), "17.5\nm"),
+])
+def test_unit_tricks_go_to_the_teacher(accepted, answer):
+    assert run(request([step(accepted=accepted)], answer_text=answer)).route == "teacher"
+
+
+def test_answers_are_read_as_before_when_the_scheme_has_no_unit():
+    assert run(request([step(accepted=("5",))], answer_text="\\[3km = 12\\]\n\\[k = 5\\]")).route == "teacher"
+    assert run(request([step(accepted=("2*k*m",), kind="maths_expr")], answer_text="\\[2km\\]")).route == "auto"
+
+
+def test_long_later_lines_are_shown_quickly():
+    import time
+    steps = [step()] + [step(f"T{n}", accepted=(str(n),)) for n in range(10, 20)]
+    t0 = time.perf_counter()
+    assert run(request(steps, 11, answer_text="x = 2\nq=1" + " " * 19900 + "z")).route == "teacher"
+    assert time.perf_counter() - t0 < 3
