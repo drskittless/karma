@@ -11,6 +11,7 @@ SQLAlchemy 2 models in `karma_web/db.py`; schema changes by Alembic (`karma_web/
 | `files` | Content-addressed uploaded files: `sha256` (key), `path`, `mime`, `size`, `original_name`, `created_at` |
 | `exams` | Examinations: set ID, class, subject, session, marks, AI-suggestion setting, auto-mark setting, review threshold, reader route, closed state, demo flag |
 | `documents` | One uploaded PDF (answer booklet, question paper or answer key) with processing status and counters |
+| `document_jobs` | One pending or running job per document. Stores attempts and whether to repeat processing after a rescan |
 | `document_pages` | Per page revision: rendered image, oriented working copy, extracted text with boxes, quality |
 | `region_suggestions` | Candidate answer regions from question numbers read on a page; inert until a teacher accepts |
 | `schemes` | Versioned marking schemes per exam (unique exam + version), status `draft`, `reviewed` or `signed` (`signed` is the active scheme; the API reports it as active) |
@@ -40,7 +41,8 @@ SQLAlchemy 2 models in `karma_web/db.py`; schema changes by Alembic (`karma_web/
 | `a27e0fe7a251` | Exam reader route and maths line storage |
 | `b3c91d4e7a52` | Drop the legacy `gate4` table |
 | `407a1f63ac24` | `document_pages.maths_attempts` (maths retry counter) and `maths_incomplete` (a stored maths line is missing, blank or zero confidence; machine scores also go to the teacher when a tried read did not finish or an answer's pages were only partly read) |
-| `1419ea5596ec` | Per-exam auto-mark setting, off by default (current head) |
+| `1419ea5596ec` | Per-exam auto-mark setting, off by default |
+| `23c6ac3b488d` | Create the durable document queue and import queued or interrupted documents (current head) |
 
 ## Migrating
 

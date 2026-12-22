@@ -42,8 +42,8 @@ class Settings:
     # CPU threads per reading model (the spec targets 4-6 cores)
     hwr_threads: int = field(default_factory=lambda: int(os.environ.get("KARMA_HWR_THREADS",
                                                                         str(min(6, os.cpu_count() or 4)))))
-    # document processing jobs: "thread" (background worker), "inline" (inside the request; tests), "off"
-    job_mode: str = field(default_factory=lambda: os.environ.get("KARMA_JOB_MODE", "thread"))
+    # document processing jobs: "process" (background; "thread" is an alias), "inline" (tests), "off"
+    job_mode: str = field(default_factory=lambda: os.environ.get("KARMA_JOB_MODE", "process"))
     # Which service auto-marks an exam that switched it on: "fake" (refers everything) or "real" (local models;
     # accuracy is uncalibrated, so it is off by default).
     auto_marker: str = field(default_factory=lambda: os.environ.get("KARMA_AUTO_MARKER", "fake"))

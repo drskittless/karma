@@ -116,6 +116,15 @@ class Document(Base):
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class DocumentJob(Base):
+    """One durable work item per document. A rescan during processing requests one more pass."""
+    __tablename__ = "document_jobs"
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    running: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    rerun: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
 class DocumentPage(Base):
     """Per page revision: the rendered image, the orientation-corrected working copy (derived; the original
     render is kept), and extracted text with boxes as page fractions in the oriented frame."""

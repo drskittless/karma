@@ -5,15 +5,22 @@ from __future__ import annotations
 
 import csv
 import io
+import multiprocessing
+import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Event, Timer, current_thread
 
 import pytest
+from alembic import command
+from fastapi.testclient import TestClient
 
 from karma_web import demo, processing, reading
 from karma_web.api import create_app
-from karma_web.db import Document, DocumentPage, make_engine, make_sessionmaker
+from karma_web.db import Document, DocumentJob, DocumentPage, make_engine, make_sessionmaker
+from karma_web.jobs import MAX_ATTEMPTS, Jobs
+from karma_web.migrate import _config
 from tests.test_web_api import (H, client, mark_all, op, ready_booklet, settings, setup_exam,  # noqa: F401
                                 signoff, upload_booklet, ws)
 
@@ -137,19 +144,135 @@ def test_interrupted_processing_resumes_after_restart(client, H, settings):
     e, _ = setup_exam(client, H)
     b = upload_booklet(client, H, e["id"])
     S = make_sessionmaker(make_engine(settings.db_url))
-    with S() as s:                                       # simulate a crash after page 1
+    command.downgrade(_config(settings.db_url), "-1")
+    with S() as s:                                       # legacy worker crashed after page 1
         d = s.query(Document).filter_by(doc_id=b["document"]["doc_id"]).one()
         s.query(DocumentPage).filter(DocumentPage.document_id == d.id, DocumentPage.page_no > 1).delete()
         d.status, d.pages_done = "processing", 1
         s.commit()
-    app2 = create_app(settings)                          # restart: processing -> queued
+    app2 = create_app(settings)                          # migration backfills interrupted work
     with S() as s:
         d = s.query(Document).filter_by(doc_id=b["document"]["doc_id"]).one()
         assert d.status == "queued"
-        processing.process_document(S, settings, d.id)
+        assert s.get(DocumentJob, d.id) is not None
+        assert app2.state.jobs.run_one() is True
         s.refresh(d)
         assert d.status == "processed" and d.pages_done == 4
-    assert app2 is not None
+        assert s.get(DocumentJob, d.id) is None
+
+
+def _interrupt_worker(settings):
+    processing.process_document = lambda *_: os._exit(7)
+    Jobs(make_sessionmaker(make_engine(settings.db_url)), settings).run_one()
+
+
+def test_abandoned_job_retries_and_exhausts_budget(client, H, settings, monkeypatch):
+    e = client.post("/api/exams", json={"set_id": "JOBS", "title": "Jobs", "expected_pages": 1},
+                    headers=H["admin"]).json()
+    app = create_app(replace(settings, job_mode="off"))
+    with TestClient(app) as off:
+        r = off.post(f"/api/exams/{e['id']}/question-paper", files={"file": ("qp.pdf", demo.question_paper_pdf())},
+                     headers=H["admin"])
+        assert r.json()["document"]["status"] == "queued"
+    worker = multiprocessing.get_context("spawn").Process(target=_interrupt_worker, args=(settings,))
+    worker.start()
+    try:
+        worker.join(15)
+        assert worker.exitcode == 7
+    finally:
+        if worker.is_alive():
+            worker.kill()
+            worker.join()
+        worker.close()
+    with app.state.sessions() as s:
+        job = s.query(DocumentJob).one()
+        assert job.running and job.attempts == 1
+        pk = job.document_id
+
+    def fails(*_):
+        raise RuntimeError("synthetic failure")
+
+    monkeypatch.setattr(processing, "process_document", fails)
+    for remaining in range(MAX_ATTEMPTS - 1, 0, -1):
+        assert app.state.jobs.run_one() is True
+        with app.state.sessions() as s:
+            job = s.get(DocumentJob, pk)
+            if remaining > 1:
+                assert job.attempts == MAX_ATTEMPTS - remaining + 1 and not job.running
+            else:
+                assert job is None
+                assert s.get(Document, pk).status == "failed"
+    assert app.state.jobs.run_one() is False
+
+
+def test_committed_success_survives_worker_exit_before_ack(client, H, settings):
+    e, _ = setup_exam(client, H)
+    jobs = client.app.state.jobs
+    with jobs.Sessions.begin() as s:
+        d = s.query(Document).filter_by(exam_id=e["id"], kind="question_paper").one()
+        assert d.status == "processed"
+        pk, message = d.id, d.message
+        s.add(DocumentJob(document_id=pk, attempts=MAX_ATTEMPTS, running=True))
+    assert jobs.run_one() is True
+    with jobs.Sessions() as s:
+        d = s.get(Document, pk)
+        assert (d.status, d.message) == ("processed", message)
+        assert s.get(DocumentJob, pk) is None
+
+
+def test_worker_does_not_duplicate_a_claim_or_drop_a_rescan(client, H, settings, monkeypatch):
+    e, b = ready_booklet(client, H)
+    scan = client.get(f"/api/files/{b['pages'][0]['sha256']}", headers=H["teacher"]).content
+    app = create_app(replace(settings, job_mode="off"))
+    with TestClient(app) as off:
+        url = f"/api/booklets/{b['id']}/pages/2/rescan"
+
+        def rescan():
+            assert off.post(url, data={"reason": "skewed scan"}, files={"file": ("p.png", scan)},
+                            headers=H["scanner"]).status_code == 200
+
+        rescan()
+        entered, release = Event(), Event()
+        real_process = processing.process_document
+
+        def paused_process(*args):
+            real_process(*args)
+            entered.set()
+            assert release.wait(10)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            monkeypatch.setattr(processing, "process_document", paused_process)
+            done = pool.submit(app.state.jobs.run_one)
+            try:
+                assert entered.wait(10)
+                assert Jobs(app.state.sessions, settings).run_one() is None
+                rescan()
+            finally:
+                release.set()
+            assert done.result(10) is True
+        monkeypatch.setattr(processing, "process_document", real_process)
+        assert app.state.jobs.run_one() is True
+        assert app.state.jobs.run_one() is False
+        d = off.get(f"/api/documents/{b['document']['doc_id']}", headers=H["teacher"]).json()
+        assert d["status"] == "processed"
+        assert sorted(p["revision"] for p in d["page_details"] if p["page_no"] == 2) == [1, 2, 3]
+
+
+def test_background_process_runs_queued_upload(client, H, settings):
+    e = client.post("/api/exams", json={"set_id": "BG", "title": "Jobs", "expected_pages": 1},
+                    headers=H["admin"]).json()
+    app = create_app(replace(settings, job_mode="process"))
+    with TestClient(app) as worker:
+        r = worker.post(f"/api/exams/{e['id']}/question-paper", files={"file": ("qp.pdf", demo.question_paper_pdf())},
+                        headers=H["admin"])
+        doc_id = r.json()["document"]["doc_id"]
+        deadline = time.monotonic() + 15
+        while True:
+            d = worker.get(f"/api/documents/{doc_id}", headers=H["admin"]).json()
+            if d["status"] in ("processed", "failed") or time.monotonic() >= deadline:
+                break
+            time.sleep(0.1)
+        assert d["status"] == "processed" and d["pages_done"] == 1
 
 
 def test_maths_isolates_bad_crop_and_caps_retries(client, H, settings, monkeypatch):

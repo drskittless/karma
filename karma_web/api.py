@@ -27,9 +27,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     engine = make_engine(settings.db_url)
     Sessions = make_sessionmaker(engine)
 
-    app = FastAPI(title="KARMA — Intelligent Examination Evaluation System", version="0.1.0")
+    jobs = processing.Jobs(Sessions, settings)
+    app = FastAPI(title="KARMA — Intelligent Examination Evaluation System", version="0.1.0", lifespan=jobs.lifespan)
     app.state.settings, app.state.engine, app.state.sessions = settings, engine, Sessions
-    jobs = processing.Jobs(Sessions, settings)               # durable document processing (resumes on restart)
     app.state.jobs = jobs
     app.state.marking = MarkingQueue(Sessions, settings)     # in memory: empty again after a restart
     install_error_handlers(app)

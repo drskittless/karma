@@ -4,7 +4,7 @@ Owner: Lane B (parthmehrotra-py), except `config.py` (integrator, drskittless).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Lane B: `__init__.py`, `api.py`, `auth.py`, `autoscore.py`, `db.py`, `demo.py`, `deps.py`, `errors.py`, `main.py`, `marking_queue.py`, `marking_service.py`, `migrate.py`, `pdfs.py`, `processing.py`, `purge.py`, `reading.py`, `schemas.py`, `scheme_flow.py`, `schemes_io.py`, `shadow_store.py`, `spa.py`, `state.py`, `storage.py`, `uploads.py`, `views.py`, `workspace_ops.py`, `xlsx.py`, `migrations/`, `routers/`
+- Lane B: `__init__.py`, `api.py`, `auth.py`, `autoscore.py`, `db.py`, `demo.py`, `deps.py`, `errors.py`, `jobs.py`, `main.py`, `marking_queue.py`, `marking_service.py`, `migrate.py`, `pdfs.py`, `processing.py`, `purge.py`, `reading.py`, `schemas.py`, `scheme_flow.py`, `schemes_io.py`, `shadow_store.py`, `spa.py`, `state.py`, `storage.py`, `uploads.py`, `views.py`, `workspace_ops.py`, `xlsx.py`, `migrations/`, `routers/`
 - Integrator: `config.py`
 
 ## Public API
@@ -17,6 +17,7 @@ Agent: see `.claude/agents/` for canonical roles.
 ## Invariants
 - Authorization is server-side. Booklet writes use `state.execute` and audited writes. No write locks during model inference.
 - Signed schemes require a stored fingerprint that matches the loaded scheme, including legacy review and sign records.
+- SQLite serializes audit writes across the API and document worker processes. The worker holds a per-database OS lock while processing one durable job. If it exits, another worker can reclaim the job. A rescan during processing schedules one more pass.
 - Settings, engine, session factory, jobs and the marking queue live on app state; tests build multiple apps per process. Exam deletion keeps a SQLite backup unless the admin opts out.
 - Auto-mark (B-4) stores the returned MarkResult in the op payload (Fractions as strings, without timings_ms); replay applies the recorded payload and never calls MarkingService.
 - The workspace presents evidence only for active automatic step decisions. Measured marking-service time is stored in the live audit, linked to this booklet's recorded auto-mark operations.

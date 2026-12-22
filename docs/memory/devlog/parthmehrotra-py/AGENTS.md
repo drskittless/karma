@@ -27,4 +27,5 @@ Agent: scribe
 - Check `2026-12-22-17.md` for issue #17 verification results.
 
 ## Last verified
+- `2026-12-22-15.md` records issue #15.
 - 2026-12-21; initial setup.

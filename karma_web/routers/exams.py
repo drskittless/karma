@@ -1,10 +1,10 @@
 """Examinations: create, edit, close, assign, AI setting, review threshold, reader, delete."""
 
 from fastapi import APIRouter, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from karma.access import Role
-from karma_web.db import Booklet, Document, Exam, ExamAssignment, SchemeRow, User
+from karma_web.db import Booklet, Document, DocumentJob, Exam, ExamAssignment, SchemeRow, User
 from karma_web.deps import _404, assigned, Cfg, DB, exam_for, Me, need, open_exam
 from karma_web.schemas import (AiConfigIn, AssignmentsIn, DeleteExamIn, ExamIn, ExamMetaIn, ReaderIn, ReasonIn,
                                ThresholdIn)
@@ -160,17 +160,16 @@ def delete_exam(eid: int, body: DeleteExamIn, u: Me, s: DB, settings: Cfg):
         raise HTTPException(409, "close the exam first; only closed exams can be deleted")
     if body.confirm_set_id.strip() != e.set_id:
         raise HTTPException(422, f"type the exam's set ID ({e.set_id}) exactly to confirm")
-    busy = s.scalar(select(func.count()).select_from(Document)
-                    .where(Document.exam_id == eid, Document.status.in_(("queued", "processing"))))
-    if busy:
-        raise HTTPException(409, f"{busy} document(s) of this exam are still being processed; delete when done")
     from karma_web import purge
     from karma_web.migrate import backup_sqlite
-    from karma_web.state import WRITE_LOCK
-    with WRITE_LOCK:
-        backup = backup_sqlite(settings.db_url, f"before-delete-{e.id}") if body.keep_backup else None
     set_id, title = e.set_id, e.title
     with audited(s) as log:
+        busy = s.scalar(select(func.count()).select_from(Document).where(
+            Document.exam_id == eid, or_(Document.status.in_(("queued", "processing")),
+                                       Document.id.in_(select(DocumentJob.document_id)))))
+        if busy:
+            raise HTTPException(409, f"{busy} document(s) of this exam are still being processed; delete when done")
+        backup = backup_sqlite(settings.db_url, f"before-delete-{e.id}") if body.keep_backup else None
         counts, paths = purge.delete_exam(s, e)
         log.append(u.username, "exam_deleted", set_id=set_id, title=title, backup=str(backup) if backup else None,
                    **counts)
