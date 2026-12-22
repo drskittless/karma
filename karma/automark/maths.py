@@ -161,8 +161,8 @@ class MathsMarker:
                     theirs = _symbols(lines[j][0])
                     if mine & theirs:
                         return True
-                    # a later line stating another final value: bare/numeric, or labelled when the answer was unlabelled
-                    return j > first and (not theirs or (not mine and _final_is_number(lines[j][0])))
+                    # a later line that no step explains and whose final value is a number, labelled or not
+                    return j > first and (not theirs or _final_is_number(lines[j][0]))
 
                 clash = next((j for j in range(len(lines)) if unexplained[j] and conflicts(j)), None)
                 if clash is not None:

@@ -149,8 +149,15 @@ def test_later_line_evidencing_the_next_step_stays_auto():
     assert result.route == "auto" and result.marks == 2
 
 
-def test_unrelated_extra_line_does_not_contradict():
-    assert run(request(answer_text="x = 2\ny = 7")).route == "auto"
+@pytest.mark.parametrize("text, accepted", [("x = 2\ny = 7", "2"), ("x=118\ny=120", "118")])
+def test_later_unexplained_numeric_line_with_another_label_goes_to_teacher(text, accepted):
+    assert_teacher(run(request([step(accepted=(accepted,))], answer_text=text)))
+
+
+def test_later_numeric_line_that_another_step_accepts_stays_auto():
+    steps = [step("S1", 1, ("2",)), step("S2", 1, ("7",))]
+    result = run(request(steps, 2, answer_text="x = 2\ny = 7"))
+    assert result.route == "auto" and result.marks == 2
 
 
 def test_missing_required_step_is_not_evidenced_unless_carry_forward():
