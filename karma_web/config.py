@@ -44,8 +44,15 @@ class Settings:
                                                                         str(min(6, os.cpu_count() or 4)))))
     # document processing jobs: "thread" (background worker), "inline" (inside the request; tests), "off"
     job_mode: str = field(default_factory=lambda: os.environ.get("KARMA_JOB_MODE", "thread"))
+    # Which service auto-marks an exam that switched it on: "fake" (refers everything) or "real" (local models;
+    # accuracy is uncalibrated, so it is off by default).
+    auto_marker: str = field(default_factory=lambda: os.environ.get("KARMA_AUTO_MARKER", "fake"))
     allowed_origins: tuple[str, ...] = field(default_factory=lambda: tuple(
         os.environ.get("KARMA_ALLOWED_ORIGINS", "http://127.0.0.1:5173,http://localhost:5173").split(",")))
+
+    def __post_init__(self) -> None:
+        if self.auto_marker not in ("fake", "real"):
+            raise ValueError(f"KARMA_AUTO_MARKER must be 'fake' or 'real', got {self.auto_marker!r}")
 
     @property
     def db_url(self) -> str:

@@ -109,7 +109,7 @@ export interface Workspace {
   blank_confirmed: string[]; regions: Region[]; result: Result; machine_marks: string; reference_documents?: RefDocs;
   automation: {
     questions: Record<string, { reason: string; steps: { step_id: string; evidence: string; awarded: string }[] }>;
-    service_ms: number | null; timed_runs: number;
+    service_ms: number | null; timed_runs: number; marking: string[];
   };
   remarks?: Record<string, { text: string; author: string; at: string | null }>; rescan_requests?: RescanRequest[];
 }

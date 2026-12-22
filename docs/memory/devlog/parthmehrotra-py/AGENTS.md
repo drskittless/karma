@@ -20,6 +20,7 @@ Agent: scribe
 ## Do / Don't
 - Append factual notes; do not record student data or secrets.
 - `2026-12-22-18.md` records issue #18.
+- `2026-12-23-20.md` records issue #20.
 
 ## Test
 - Context check.

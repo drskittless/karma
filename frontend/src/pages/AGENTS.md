@@ -14,7 +14,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Invariants
 - Gate controls with `can()`. Scanners never see keys, schemes, marks or results.
-- `ExamPage` exposes the admin-only auto-mark opt-in separately from draft suggestions. `MarkingPage` shows active auto-mark evidence, a booklet summary and the referred-question queue; the open question stays in that queue after its flag clears, until the teacher moves on or toggles the filter.
+- `ExamPage` exposes the admin-only auto-mark opt-in separately from draft suggestions. `MarkingPage` shows active auto-mark evidence, a booklet summary and the referred-question queue; the open question stays in that queue after its flag clears, until the teacher moves on or toggles the filter. While `automation.marking` is non-empty it polls the workspace, dropping any poll that a load or action overtook.
 - Deferred UI findings are in `docs/product/audit/A5_FRONTEND.md`; do not mix unrelated fixes into an issue.
 
 ## Test

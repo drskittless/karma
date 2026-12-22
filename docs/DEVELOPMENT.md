@@ -23,7 +23,8 @@
 | `KARMA_MATHS_MIN_CONF` | 0.99 | Mean token probability gate for confident drafts (0-1) |
 | `KARMA_MATHS_MIN_TOKEN` | 0.90 | Per-token gate (0-1) |
 | `KARMA_HWR_THREADS` | min(6, CPUs) | CPU threads per reading model |
-| `KARMA_JOB_MODE` | `thread` | `thread`, `inline` (tests) or `off` |
+| `KARMA_JOB_MODE` | `thread` | `thread`, `inline` (tests) or `off`; covers document processing and auto-marking |
+| `KARMA_AUTO_MARKER` | `fake` | Marker for exams with auto-mark on: `fake` (refers everything) or `real` (local models). Any other value stops start-up. `real` is off by default because its accuracy is uncalibrated |
 | `KARMA_ALLOWED_ORIGINS` | `http://127.0.0.1:5173,http://localhost:5173` | CORS origins |
 | `KARMA_PYTHON` | (unset) | Interpreter used by `start_karma.ps1` |
 | `KARMA_TEXTELLER_BATCH` | 1 | Crops the TexTeller maths reader decodes together |

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { ReactNode } from "react";
@@ -9,7 +9,7 @@ import ExamPage from "../pages/ExamPage";
 import MarkingPage from "../pages/MarkingPage";
 import { workspace } from "./fixtures";
 
-afterEach(() => { vi.restoreAllMocks(); sessionStorage.clear(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); sessionStorage.clear(); });
 
 function renderRoute(role: Role, path: string, page: ReactNode) {
   sessionStorage.setItem("karma.token", "test-token");
@@ -44,7 +44,7 @@ it("shows active AI evidence and keeps teacher review within the referral queue"
   const w = workspace({
     automation: { questions: { Q22: { reason: "Matched the rubric", steps: [
       { step_id: "S1", evidence: "Visible calculation", awarded: "1" },
-    ] } }, service_ms: 275, timed_runs: 1 },
+    ] } }, service_ms: 275, timed_runs: 1, marking: [] },
     referred: { Q21: "Unreadable answer" },
   });
   w.result.questions.Q21.state = "referred";
@@ -186,7 +186,7 @@ it("keeps shortcuts working on a focused checkbox but not while typing", async (
 it("shows only queued suggestions, evidence on a referred question and long compute times", async () => {
   const w = workspace({ automation: { questions: { Q22: { reason: "Matched", steps: [
     { step_id: "S1", evidence: "Visible calculation", awarded: "1" },
-  ] } }, service_ms: 1_200_000, timed_runs: 1 } });
+  ] } }, service_ms: 1_200_000, timed_runs: 1, marking: [] } });
   w.result.questions.Q22.state = "referred";
   mockApi(w);
   const suggestion = (id: number, question_id: string, page_no: number) => ({
@@ -312,4 +312,64 @@ it("keeps the typed text when confirming fails and the page reloads", async () =
   await userEvent.click(screen.getByRole("button", { name: "Use the confirmed text" }));
   expect(answer()).toHaveValue("someone else");
   expect(screen.queryByText(/confirmed text changed while you were typing/)).not.toBeInTheDocument();
+});
+
+const busy = (marking: string[], over: Partial<Workspace> = {}) =>
+  workspace({ automation: { questions: {}, service_ms: null, timed_runs: 0, marking }, ...over });
+const tick = () => act(() => vi.advanceTimersByTimeAsync(2000));
+
+it("shows Marking…, keeps typed text while polling, survives a failed poll and then stops", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  mockApi(busy(["Q21"]));
+  const load = vi.mocked(api.workspace);
+  renderRoute("teacher", "/booklets/7/mark", <MarkingPage />);
+  expect(await screen.findByRole("status")).toHaveTextContent("Marking…");
+  expect(screen.getByRole("button", { name: "Q21, marking" })).toBeInTheDocument();
+  await userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync }).type(screen.getByRole("textbox"), "half typed");
+
+  load.mockRejectedValueOnce(new Error("offline"));
+  await tick();
+  expect(screen.queryByText("offline")).not.toBeInTheDocument();
+  load.mockResolvedValue(busy([]));
+  await tick();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Q21" })).toHaveAttribute("aria-current", "true");
+  expect(screen.getByRole("textbox")).toHaveValue("half typed");
+  const calls = load.mock.calls.length;
+  await tick();
+  expect(load).toHaveBeenCalledTimes(calls);
+});
+
+it("discards a poll that a teacher action overtook", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  mockApi(busy(["Q21"]));
+  let answer!: (w: Workspace) => void;
+  renderRoute("teacher", "/booklets/7/mark", <MarkingPage />);
+  await screen.findByRole("status");
+  vi.mocked(api.workspace).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  await tick();                                       // this poll stays in flight
+  vi.spyOn(api, "questionBlank").mockResolvedValue(busy([], { blank_confirmed: ["Q21"] }));
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync }).click(screen.getByRole("button", { name: "Confirm not attempted" }));
+  await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
+  await act(async () => answer(busy(["Q21"])));       // older than the action: ignored
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+it("discards a poll that started during an action and answered before its suggestions", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  mockApi(busy(["Q21"]));
+  let finishAction!: (w: Workspace) => void;
+  let answerPoll!: (w: Workspace) => void;
+  vi.spyOn(api, "questionBlank").mockReturnValue(new Promise((resolve) => { finishAction = resolve; }));
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  renderRoute("teacher", "/booklets/7/mark", <MarkingPage />);
+  await screen.findByRole("status");
+  await userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync }).click(screen.getByRole("button", { name: "Confirm not attempted" }));
+  vi.mocked(api.workspace).mockReturnValueOnce(new Promise((resolve) => { answerPoll = resolve; }));
+  await tick();                                       // starts after the action did
+  vi.mocked(api.suggestions).mockReturnValue(new Promise(() => {}));
+  await act(async () => finishAction(busy(["Q21"])));
+  await act(async () => answerPoll(busy([])));        // older than the action's answer: ignored
+  expect(screen.getByRole("status")).toHaveTextContent("Marking…");
 });

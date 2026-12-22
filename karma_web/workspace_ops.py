@@ -7,7 +7,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from karma.marking.workspace import AUTO_MARK_ACTOR
-from karma_web import autoscore
 from karma_web.db import Region, RegionSuggestion
 from karma_web.state import BookletState, WRITE_LOCK, audited, execute, load
 
@@ -36,6 +35,7 @@ def create_region(s, st, u, page_no, revision, box, qid, oid, op_id, expected_re
             "evidence": [[st.booklet.booklet_id, page_no, revision]],
             "expected_revision": expected_revision}, u.username)
         invalidate_auto_marks(s, st, qid)
+        queued_revision = load(s, st.booklet).ws.revision(qid)    # a later teacher action drops the queued answer
         with audited(s) as log:
             r = Region(booklet_id=st.booklet.id, page_no=page_no, revision=revision, x=x, y=y, w=w, h=h,
                        question_id=qid, option_id=oid, created_by=u.username)
@@ -47,7 +47,7 @@ def create_region(s, st, u, page_no, revision, box, qid, oid, op_id, expected_re
                        revision=r.revision, question_id=r.question_id, option_id=r.option_id,
                        box=[r.x, r.y, r.w, r.h], **extra)
     if st.exam.auto_mark and action in ("region_drawn", "region_accepted_from_suggestion"):
-        autoscore.mark_confirmed_region(s, st.booklet, r.id)
+        s.info["marking"].submit(st.booklet.id, qid, r.id, queued_revision)     # returns at once in thread mode
     return r
 
 

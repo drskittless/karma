@@ -31,13 +31,14 @@ def health(s: DB, settings: Cfg):
                 "layout_detection": processing.LAYOUT_NOTE,
                 "question_mapping": "suggested from question numbers read on the page; examiner accepts",
                 "ai_suggestions": "per examination, off by default; admin enables with a written authorisation",
-                "jobs": settings.job_mode}}
+                "jobs": settings.job_mode,
+                "auto_marker": settings.auto_marker}}
 
 
 @router.get("/api/settings")
 def get_settings(u: Me, settings: Cfg):
     need(u, "manage_settings")
-    return {"background_jobs": settings.job_mode, "render_dpi": settings.render_dpi,
+    return {"background_jobs": settings.job_mode, "auto_marker": settings.auto_marker, "render_dpi": settings.render_dpi,
             "max_upload_mb": settings.max_upload_mb, "session_hours": settings.session_hours,
             "handwriting_model": settings.hwr_model or "off", "database": settings.db_url.split(":", 1)[0],
             "ai_suggestions": "per examination (exam page), off by default"}
