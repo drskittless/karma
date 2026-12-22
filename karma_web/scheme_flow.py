@@ -82,7 +82,7 @@ def _activation_problems(r: SchemeRow, e: Exam) -> list[str]:
     return problems
 
 def _activate(s: Session, r: SchemeRow, actor: str, **extra) -> None:
-    core = schemes_io.load(r.doc, r.author, r.status, r.reviewer, r.signer)
+    core = schemes_io.load(r.doc, r.author, r.status, r.reviewer, r.signer, r.fingerprint)
     core.activate(actor)
     with audited(s) as log:
         r.status, r.reviewer, r.signer, r.fingerprint = core.status.value, actor, actor, core.fingerprint

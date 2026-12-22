@@ -1,6 +1,7 @@
 """API and integration tests for karma_web (synthetic data only). Each test gets a fresh database and store."""
 from __future__ import annotations
 
+import csv
 import uuid
 
 import pytest
@@ -10,7 +11,7 @@ from karma.access import Role
 from karma_web import auth, demo
 from karma_web.api import create_app
 from karma_web.config import Settings
-from karma_web.db import make_engine, make_sessionmaker
+from karma_web.db import SchemeRow, make_engine, make_sessionmaker
 
 PW = "test-password-123"
 USERS = {"admin": Role.ADMIN, "scanner": Role.SCANNER, "teacher": Role.TEACHER, "teacher2": Role.TEACHER}
@@ -156,6 +157,65 @@ def test_full_flow_upload_to_marksheet(client, H):
     assert a["verified"] and any(x["action"] == "exported" for x in a["entries"])
 
 
+def test_fractional_report_exports_round_after_summing(client, H):
+    admin, teacher, scanner = (H[role] for role in ("admin", "teacher", "scanner"))
+    r = client.post("/api/exams", json={"set_id": "THIRDS", "title": "Fractional marks", "expected_pages": 4,
+                                        "pass_marks": "1.332"}, headers=admin)
+    assert r.status_code == 200, r.text
+    exam_id = r.json()["id"]
+    r = client.post(f"/api/exams/{exam_id}/schemes", json={"version": "v1", "doc": {**demo.scheme_doc(), "tick": "1/3"}},
+                    headers=admin)
+    assert r.status_code == 200, r.text
+    resp = client.post(f"/api/schemes/{r.json()['id']}/activate", headers=admin)
+    assert resp.status_code == 200, resp.text
+    bid = upload_booklet(client, H, exam_id)["id"]
+    base = f"/api/booklets/{bid}"
+    assert client.post(f"{base}/pages/3/blank", headers=scanner).status_code == 200
+    assert client.post(f"{base}/release", headers=scanner).status_code == 200
+    assert client.post(f"{base}/start-marking", headers=teacher).status_code == 200
+    for q, step_ids, page, awarded in [("Q21", ("A1", "A2", "A3"), 1, 2), ("Q22", ("S1", "S2"), 2, 1)]:
+        assert region(client, H, bid, q, "A", page=page).status_code == 200
+        for i, step_id in enumerate(step_ids):
+            decision = "award" if i < awarded else "no_award"
+            assert step(client, H, bid, q, "A", step_id, decision).status_code == 200
+    signed = signoff(client, H, bid)
+    assert signed.status_code == 200, signed.text
+    assert signed.json()["total"] == "1.33"
+
+    r = client.get(f"{base}/report/download?format=json", headers=teacher)
+    assert r.status_code == 200, r.text
+    report = r.json()
+    assert (report["total"], report["max_total"], report["percentage"]) == ("1.33", "2.67", 50.0)
+    assert report["passed"] is True
+    assert report["sections"] == [{"section": "B", "marks": "1.33", "max_marks": "2.67", "percentage": 50.0}]
+    assert [q["marks"] for q in report["questions"]] == ["0.67", "0.67"]
+    assert report["questions"][0]["steps"][0]["awarded"] == "0.33"
+
+    r = client.get(f"{base}/report/download?format=csv", headers=teacher)
+    assert r.status_code == 200, r.text
+    rows = list(csv.reader(r.text.splitlines()))
+    assert ["TOTAL", "1.33", "of", "2.67", "percentage", "50.0"] in rows
+    assert any(row[:6] == ["Q21", "marked", "A", "0.67", "1.33", "A1"] and row[7:9] == ["0.33", "0.33"]
+               for row in rows)
+
+    results = f"/api/exams/{exam_id}/results"
+    r = client.get(results, headers=admin)
+    assert r.status_code == 200, r.text
+    row, = r.json()
+    assert (row["total"], row["max_marks"], row["pass_fail"]) == ("1.33", "2.67", "pass")
+
+    r = client.get(f"{results}?format=csv", headers=admin)
+    assert r.status_code == 200, r.text
+    row, = csv.DictReader(r.text.splitlines()[1:])
+    assert (row["total"], row["max_marks"], row["pass_fail"]) == ("1.33", "2.67", "pass")
+
+    r = client.get(f"/api/exams/{exam_id}/stats", headers=admin)
+    assert r.status_code == 200, r.text
+    stats = r.json()
+    assert [stats[key] for key in ("mean", "median", "min", "max")] == [1.33] * 4
+    assert (stats["passed"], stats["failed"]) == (1, 0)
+
+
 def test_scheme_prefill_from_pdf_text_needs_marks_before_activation(client, H):
     e, _ = setup_exam(client, H, signed=False)
     d = client.post(f"/api/exams/{e['id']}/schemes", json={"version": "draft-pdf", "prefill_from_pdf": True},
@@ -194,6 +254,33 @@ def test_activation_checks_exam_maximum_marks(client, H):
     assert r.status_code == 422 and "does not match" in r.json()["detail"]["problems"][0]
     client.put(f"/api/exams/{e['id']}", json={"max_marks": "4"}, headers=H["admin"])
     assert client.post(f"/api/schemes/{sc['id']}/activate", headers=H["admin"]).status_code == 200
+
+
+@pytest.mark.parametrize(("legacy", "missing"), [
+    (False, False), (True, False), (False, True),
+], ids=["same-admin", "legacy-reviewer", "missing-fingerprint"])
+def test_marking_replay_rejects_unverified_signed_scheme(client, H, legacy, missing):
+    exam, b = ready_booklet(client, H)
+    with client.app.state.sessions() as s:
+        row = s.query(SchemeRow).filter_by(exam_id=exam["id"], version="v1").one()
+        assert row.fingerprint and row.reviewer == row.signer
+        if legacy:
+            row.reviewer = "legacy-reviewer"
+        s.commit()
+
+    url = f"/api/booklets/{b['id']}/workspace"
+    assert client.get(url, headers=H["teacher"]).status_code == 200
+    with client.app.state.sessions() as s:
+        row = s.query(SchemeRow).filter_by(exam_id=exam["id"], version="v1").one()
+        if missing:
+            row.fingerprint = None
+        else:
+            row.doc = {**row.doc, "tick": "1/4"}
+        s.commit()
+
+    resp = client.get(url, headers=H["teacher"])
+    assert resp.status_code == 422, resp.text
+    assert "fingerprint" in resp.json()["detail"].lower()
 
 
 def test_zero_mark_distinct_from_blank_and_missing(client, H):

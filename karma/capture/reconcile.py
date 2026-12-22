@@ -16,6 +16,7 @@ from karma.domain import Manifest, PageRevision
 
 
 class Kind(str, Enum):
+    INVALID_MANIFEST = "invalid_manifest"
     MISSING = "missing_page"
     DUPLICATE_PAGE = "duplicate_page_number"
     DUPLICATE_IMAGE = "duplicate_image"
@@ -35,6 +36,8 @@ class Discrepancy:
 def reconcile(manifest: Manifest, pages: list[PageRevision], confirmed_blanks: set[int] = frozenset()) -> list[Discrepancy]:
     """Pure check over the *current* revisions of a booklet. Empty list means release may proceed."""
     out: list[Discrepancy] = []
+    if manifest.expected_pages <= 0:
+        out.append(Discrepancy(Kind.INVALID_MANIFEST, None, "manifest must expect at least one page"))
     own = []
     for p in pages:
         if p.booklet_id != manifest.booklet_id:
@@ -97,6 +100,7 @@ class BookletCapture:
 
     def add(self, page: PageRevision) -> None:
         self.history.append(page)
+        self.released = False
         self._audit.append(self._station, "page_captured", booklet_id=page.booklet_id,
                            page_no=page.page_no, revision=page.revision, checksum=page.checksum)
 
