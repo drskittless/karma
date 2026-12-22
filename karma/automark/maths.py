@@ -1,6 +1,7 @@
 """MathsMarker: marks maths answers from text or a read image, and only when every step is evidenced."""
 from __future__ import annotations
 
+import re
 import time
 from fractions import Fraction
 
@@ -12,7 +13,7 @@ from .confidence import DEFAULT_THRESHOLD, clamp01, line_confidence, question_co
 from .protocols import AnswerReader
 
 MODEL = "karma-maths-marker"
-MODEL_VERSION = "maths-marker-1"
+MODEL_VERSION = "maths-marker-2"
 _KINDS = ("maths_value", "maths_expr")
 _EV, _NOT, _REF = maths.Status.EVIDENCED, maths.Status.NOT_EVIDENCED, maths.Status.REFER
 
@@ -42,11 +43,38 @@ def _parses(line: str) -> bool:
         return False
 
 
-def _final_is_number(line: str) -> bool:
+_LABEL = re.compile(r"^(?:ans(?:wer)?|hence|so|thus|therefore|∴|⇒|=>)[\s:.=]*", re.I)
+
+
+def _says_something(text: str) -> bool:
+    """Could this text state a value? Any digit, fraction sign, pi, infinity or equals sign counts."""
+    return any(ch.isnumeric() or ch in "=π∞\\" for ch in text)
+
+
+def _solution(line: str):
+    """(symbol, number) when the line states a value for one unknown, such as `x = 5` or `x = 10/2 = 5`."""
     try:
-        return bool(maths.parse_chain(line)[-1].value.is_number)
+        parts = [p.value for p in maths.parse_chain(line)]
+        if len(parts) > 1 and parts[0].is_Symbol and all(p.is_number for p in parts[1:]):
+            return parts[0], parts[-1]
     except Exception:
-        return False
+        pass
+    return None
+
+
+def _agrees(line: str, solution) -> bool | None:
+    """Does the stated solution satisfy this equation? None when other unknowns are left or it cannot be checked."""
+    try:
+        parts = [p.value for p in maths.parse_chain(line)]
+        if solution is None or len(parts) < 2:
+            return None
+        parts = [p.subs(*solution) for p in parts]
+        if any(p.free_symbols for p in parts):
+            return None
+        # exact for rationals: maths.equal treats differences under 1e-20 as equal
+        return all(a == b if a.is_Rational and b.is_Rational else maths.equal(a, b) for a, b in zip(parts, parts[1:]))
+    except Exception:
+        return None
 
 
 def _box(box):
@@ -91,11 +119,11 @@ class MathsMarker:
                 return f"step {s.id} scheme value is not checkable"
         return ""
 
-    def _lines(self, req: MarkRequest) -> tuple[list[tuple[str, float, tuple | None]], str, str]:
-        """(text, confidence, box) per line, the source name, and a reason when no lines can be had."""
+    def _lines(self, req: MarkRequest) -> tuple[list[tuple[str, float, tuple | None, str]], str, str]:
+        """(text, confidence, box, text as read) per line, the source name, and a reason when no lines can be had."""
         if req.answer_text is not None and req.answer_text.strip():
             raw = req.answer_text.splitlines()
-            lines = [(try_linear(t) if any(c in t for c in "\\{$") else t.strip(), self.text_confidence, None)
+            lines = [(try_linear(t) if any(c in t for c in "\\{$") else t.strip(), self.text_confidence, None, t)
                      for t in raw if t.strip()]
             return lines, "text", ""
         if not req.answer_image:
@@ -106,7 +134,8 @@ class MathsMarker:
             readings = list(self.reader.read(req.answer_image))
         except Exception:
             return [], "", "reader unavailable"
-        return ([(try_linear(r.text) if r.latex else r.text.strip(), line_confidence(r.confidence, r.min_conf), _box(r.box)) for r in readings],
+        return ([(try_linear(r.text) if r.latex else r.text.strip(), line_confidence(r.confidence, r.min_conf), _box(r.box), r.text or "")
+                 for r in readings],
                 getattr(self.reader, "name", "reader"), "")
 
     def mark(self, req: MarkRequest) -> MarkResult:
@@ -118,7 +147,7 @@ class MathsMarker:
         t1 = time.perf_counter()
         model = f"{MODEL}+{source}" if source else MODEL
         ms = lambda a, b: int((b - a) * 1000)
-        if reason or not lines or len(lines) > self.max_lines or not any(_parses(t) for t, _, _ in lines):
+        if reason or not lines or len(lines) > self.max_lines or not any(_parses(t) for t, *_ in lines):
             return self._teacher(req, reason or "answer not readable as checkable maths", model,
                                  timings={"read": ms(t0, t1), "check": 0, "total": ms(t0, t1)})
         awards, status = self._check(req, lines)
@@ -136,7 +165,8 @@ class MathsMarker:
     def _check(self, req: MarkRequest, lines):
         """Per-step awards (full marks when evidenced; the caller zeroes them on a teacher route) and statuses."""
         steps = req.steps
-        lines = [(t[1:].strip() if t.startswith("=") else t, c, b) for t, c, b in lines]   # "=118" continues the line above
+        raw = [r for *_, r in lines]
+        lines = [(t[1:].strip() if t.startswith("=") else t, c, b) for t, c, b, _ in lines]   # "=118" continues the line above
         cache = {}
 
         def verdict(i, value, method):
@@ -154,19 +184,32 @@ class MathsMarker:
                     if verdict(i, v, s.check_method) is _EV]
             if hits:
                 conf, i, v = max(hits, key=lambda h: (h[0], -h[1]))
-                mine = _symbols(lines[i][0])
+                mine, solution = _symbols(lines[i][0]), _solution(lines[i][0])
                 first = min(h[1] for h in hits)
 
                 def conflicts(j):           # an unexplained line that disagrees with the evidencing line
                     theirs = _symbols(lines[j][0])
-                    if mine & theirs:
-                        return True
-                    # a later line that no step explains and whose final value is a number, labelled or not
-                    return j > first and (not theirs or _final_is_number(lines[j][0]))
+                    if j > first:               # `120`, `h = 120`, `120 m`, `2x+1 = 11`: it may be the final answer
+                        return bool(mine & theirs) or not theirs or _says_something(raw[j]) or lines[j][1] < self.threshold
+                    if not mine & theirs:
+                        return False
+                    # 2x = 10 before x = 5 is working; 2x = 12 before x = 5 is a contradiction
+                    return not (_agrees(lines[j][0], solution) and lines[j][1] >= self.threshold)
+
+                def unknown(j):             # a later line nobody can check that may state another final answer
+                    if j <= first or explained[j] or unexplained[j]:
+                        return False
+                    bare = _LABEL.sub("", raw[j].strip(), count=1)
+                    if any(_verify(bare, v, "") is _EV for t in steps for v in t.accepted):
+                        return False            # "answer 118" repeats the accepted value
+                    return _says_something(raw[j]) or lines[j][1] < self.threshold
 
                 clash = next((j for j in range(len(lines)) if unexplained[j] and conflicts(j)), None)
+                unsure = next((j for j in range(len(lines)) if unknown(j)), None)
                 if clash is not None:
                     status[s.id], found[s.id] = _REF, (f"{lines[clash][0]} disagrees with {lines[i][0]}", 0.0, None)
+                elif unsure is not None:
+                    status[s.id], found[s.id] = _REF, (f"cannot check the later line {raw[unsure].strip()}", 0.0, None)
                 else:
                     status[s.id], found[s.id] = _EV, (lines[i][0], conf, lines[i][2])
                 continue

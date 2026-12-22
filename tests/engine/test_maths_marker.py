@@ -47,7 +47,7 @@ def assert_teacher(result):
 def test_text_answer_auto_marks():
     result = run(request())
     assert result.route == "auto" and result.marks == 1 and result.steps[0].evidence.startswith("evidenced")
-    assert result.model_version == "maths-marker-1" and set(result.timings_ms) == {"read", "check", "total"}
+    assert result.model_version == "maths-marker-2" and set(result.timings_ms) == {"read", "check", "total"}
 
 
 def test_three_step_chain_auto():
@@ -135,6 +135,54 @@ def test_later_line_with_a_different_final_value_goes_to_teacher(text, accepted)
     result = run(request([step(accepted=(accepted,))], answer_text=text))
     assert_teacher(result)
     assert result.steps[0].evidence.startswith("refer")
+
+
+@pytest.mark.parametrize("later", [
+    "120 cm", "120 m", "120 m^2", "120 km/h", "h = 120 m", "Ans = 120", "Ans: 120", "area = 120", "Rs 120", "∴ 120", "=> 120",
+    "118 cm", "120 => -2", "120 so -2", "1=>18", "½", "Ans = ½", "x=π", r"x=\pi", "x=∞", "x=y", "y/y", "118 or 120", "1 18", "118%", "hence the height is 120", r"120 \text{ cm}"])
+def test_later_line_that_cannot_be_checked_goes_to_teacher(later):
+    steps = [step(accepted=("118",))]
+    assert_teacher(run(request(steps, answer_text=f"59(2)=118\n{later}")))
+    reader = FakeReader([line("59(2)=118", latex=True), line(later, latex="\\" in later)])
+    assert_teacher(run(request(steps, answer_text=None, answer_image=b"i"), reader))
+
+
+def test_later_words_without_a_number_are_ignored_only_when_read_clearly():
+    steps = [step(accepted=("118",))]
+    assert run(request(steps, answer_text="59(2)=118\nhence proved")).route == "auto"
+    image = request(steps, answer_text=None, answer_image=b"i")
+    assert run(image, FakeReader([line("59(2)=118"), line("hence proved")])).route == "auto"
+    assert_teacher(run(image, FakeReader([line("59(2)=118"), line("hence proved", conf=0.6)])))
+
+
+@pytest.mark.parametrize("text", ["x=5", "2x=10\nx=5", "2x+3=13\n2x=10\nx=10/2=5", "x^2=25\nx=5", "2x=10\nx=5\nans 5"])
+def test_working_that_the_final_answer_satisfies_stays_auto(text):
+    result = run(request([step(accepted=("5",))], answer_text=text))
+    assert result.route == "auto" and result.marks == 1
+
+
+@pytest.mark.parametrize("text", [
+    "2x=12\nx=5", "2x=10\nx=6", "2x=10\nx=5\nx=6", "x=5\n2x=12", "x=6\nx=5", "2x=10\nx=5\ny=6", "2x=10\nx=5\n6", "2x=10",
+    "x^2=25\nx=5\nx=-5", "x=5\nx=y+1", "2x=10=12\nx=5", "2x=10\nx=5\n5 cm", "x=5\n2x+1=11", "x=5\nx+1=6",
+    "x=5\nx^2=25", "x=5\n2x=10", "x+y=9\nx=5\ny=3", "1/(x-5)=2/(x-5)\nx=5"])
+def test_working_that_disagrees_with_the_final_answer_goes_to_teacher(text):
+    assert_teacher(run(request([step(accepted=("5",))], answer_text=text)))
+
+
+def test_a_tiny_difference_is_still_a_contradiction():
+    assert_teacher(run(request([step(accepted=("0.001",))], answer_text="x^12=0\nx=0.001")))
+
+
+def test_weakly_read_working_does_not_count_as_agreeing():
+    image = request([step(accepted=("5",))], answer_text=None, answer_image=b"i")
+    assert run(image, FakeReader([line("2x=10"), line("x=5")])).route == "auto"
+    assert_teacher(run(image, FakeReader([line("2x=10", conf=0.3), line("x=5")])))
+    assert_teacher(run(image, FakeReader([line("x=5"), line("b", conf=0.3)])))
+
+
+def test_reader_line_without_text_does_not_raise():
+    image = request([step(accepted=("5",))], answer_text=None, answer_image=b"i")
+    assert run(image, FakeReader([line("x=5"), line(None, latex=True)])).route in ("auto", "teacher")
 
 
 @pytest.mark.parametrize("text", ["59(2)=118\n=118", "59(2)=118\n118", "59(2)=118\nanswer 118", "59(2)=118\nh=118"])
