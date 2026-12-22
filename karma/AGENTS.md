@@ -5,7 +5,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
 - Lane B: `__init__.py`, `access.py`, `audit.py`, `domain.py`, `export.py`, `capture/`, `marking/`
-- Lane A: `scoring/`
+- Lane A: `scoring/`, `automark/`
 - Integrator: `paths.py`, `fixtures/`, `contracts/`
 
 ## Public API
