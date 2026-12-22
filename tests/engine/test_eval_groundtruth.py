@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from eval.groundtruth import (FormatUndefined, GroundTruthError, GtItem, blank_count, discover, human_agreement,
-                              load_marks_csv, load_regions, load_scheme, load_team_questions, primary_marks)
+                              load_marks_csv, load_regions, load_scheme, load_team_questions, primary_marks,
+                              select_main_marks)
 
 HEADER = "set_id,question_id,part,max_marks,marker,mark,step_marks_json,page,notes\n"
 SCHEME = {"set_id": "cbse-30-2-1-W1", "version": "v1", "tick": "1",
@@ -52,17 +53,62 @@ def test_duplicate_and_missing_columns_rejected(tmp_path):
         load_marks_csv(write(tmp_path / "n.csv", header="set_id,question_id,part,max_marks,marker,mark,step_marks_json,page\n"))
 
 
-def test_primary_selection_and_agreement(tmp_path):
-    items = load_marks_csv(write(
-        tmp_path / "m.csv",
-        "s,Q1,a,2,zed,2,,1,", "s,Q1,a,2,amy,0,,1,",             # no 'primary': sorted first (amy) wins
-        "s,Q2,a,2,zed,1,,1,", "s,Q2,a,2,primary,2,,1,",         # 'primary' wins over sorted order
-        "s,Q3,a,2,amy,,,1,", "s,Q3,a,2,bob,1,,1,",              # blank is skipped
-        "s,Q4,a,2,amy,1,,1,"))
-    chosen = {i.question_id: (i.marker, i.mark) for i in primary_marks(items)}
-    assert chosen == {"Q1": ("amy", F(0)), "Q2": ("primary", F(2)), "Q3": ("bob", F(1)), "Q4": ("amy", F(1))}
-    assert human_agreement(items) == (0, 2)       # Q1 (0 vs 2) and Q2 (2 vs 1) differ by more than K5 (0.5 on max 2)
-    assert human_agreement(items[-1:]) is None
+W1, W2, W3 = "cbse-30-2-1-W1", "cbse-30-2-1-W2", "cbse-30-2-1-W3"
+
+
+def _marks(tmp_path, *rows):
+    return load_marks_csv(write(tmp_path / "m.csv", *rows))
+
+
+def test_second_marker_never_replaces_parth_on_w2(tmp_path):
+    items = _marks(tmp_path, f"{W2},Q1,a,2,Asha,0,,1,", f"{W2},Q1,a,2,Parth,2,,1,", f"{W2},Q2,a,2,Asha,1,,1,",
+                   f"{W2},Q2,a,2,Parth,1.5,,1,")
+    assert [(i.question_id, i.marker, i.mark) for i in primary_marks(items)] == [("Q1", "Parth", F(2)), ("Q2", "Parth", F(3, 2))]
+    assert human_agreement(items) == (1, 2)       # Q1 (2 vs 0) differs by more than K5 (0.5 on max 2); Q2 (1.5 vs 1) agrees
+
+
+def test_empty_main_mark_is_skipped_not_replaced(tmp_path):
+    items = _marks(tmp_path, f"{W2},Q1,a,2,Parth,,,1,", f"{W2},Q1,a,2,Asha,2,,1,", f"{W2},Q2,a,2,Parth,1,,1,")
+    chosen, notes = select_main_marks(items)
+    assert [(i.question_id, i.mark) for i in chosen] == [("Q2", F(1))]
+    assert notes == [f"set {W2}: 1 items skipped, main marker Parth's mark empty"]
+    assert human_agreement(items) is None          # Q1 has no main mark; Q2 has no second marker
+
+
+def test_item_without_a_main_marker_row_is_skipped(tmp_path):
+    items = _marks(tmp_path, f"{W2},Q1,a,2,Asha,2,,1,", f"{W2},Q2,a,2,Parth,1,,1,")
+    chosen, notes = select_main_marks(items)
+    assert [i.question_id for i in chosen] == ["Q2"]
+    assert notes == [f"set {W2}: 1 items skipped, no row by main marker Parth"]
+
+
+def test_w1_and_w3_use_kshitij(tmp_path):
+    items = _marks(tmp_path, f"{W1},Q1,a,2,Aaron,0,,1,", f"{W1},Q1,a,2,Kshitij,2,,1,", f"{W3},Q1,a,2,Parth,0,,1,",
+                   f"{W3},Q1,a,2,Kshitij,1,,1,")
+    assert [(i.set_id, i.marker, i.mark) for i in primary_marks(items)] == [(W1, "Kshitij", F(2)), (W3, "Kshitij", F(1))]
+
+
+def test_set_with_no_main_marker_named_yields_nothing_and_a_note(tmp_path):
+    items = _marks(tmp_path, "team:w1,Q1,a,2,Amy,1,,1,", "team:w2,Q1,a,2,Amy,1,,1,", "team:w1,Q1,a,2,Bob,1,,1,")
+    chosen, notes = select_main_marks(items)
+    assert chosen == [] and notes == ["no main marker named for set team: 2 items skipped"]
+    assert human_agreement(items) is None
+
+
+def test_override_supplies_a_main_marker(tmp_path):
+    items = _marks(tmp_path, "team:w1,Q1,a,2,Amy,1,,1,", "team:w1,Q1,a,2,Bob,2,,1,", f"{W2},Q1,a,2,Asha,2,,1,",
+                   f"{W2},Q1,a,2,Parth,0,,1,")
+    chosen, notes = select_main_marks(items, {"team": "Bob", W2: " Asha "})
+    assert [(i.set_id, i.marker) for i in chosen] == [(W2, "Asha"), ("team:w1", "Bob")] and notes == []
+    assert human_agreement(items, {"team": "Bob"}) == (0, 2)
+    assert [i.marker for i in primary_marks(items, {"team": "Bob"})] == ["Parth", "Bob"]
+
+
+def test_primary_is_not_special_and_match_is_exact(tmp_path):
+    items = _marks(tmp_path, f"{W2},Q1,a,2,primary,2,,1,", f"{W2},Q1,a,2,Parth,1,,1,")
+    assert [i.marker for i in primary_marks(items)] == ["Parth"]
+    with pytest.raises(GroundTruthError, match=r"no rows by main marker 'Parth' \(markers present: parth, primary\)"):
+        primary_marks(_marks(tmp_path, f"{W2},Q1,a,2,primary,2,,1,", f"{W2},Q1,a,2,parth,1,,1,"))
 
 
 def test_scheme_loads_through_the_app_reader(tmp_path):
@@ -111,10 +157,11 @@ def _validate():
 
 def test_validate_cli_exit_codes(tmp_path, capsys):
     main = _validate()
-    good = write(tmp_path / "good" / "marks.csv", "s,Q1,a,2,m1,1,,1,", "s,Q1,a,2,m2,1,,1,")
+    good = write(tmp_path / "good" / "marks.csv", f"{W2},Q1,a,2,Parth,1,,1,", f"{W2},Q1,a,2,Asha,1,,1,", "team:w,Q1,a,2,m1,1,,1,")
     (good.parent / "scheme.json").write_text(json.dumps(SCHEME), encoding="utf-8")
     assert main([str(good.parent)]) == 0
-    assert "1 double-marked" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "1 double-marked" in out and "1 main-marker marks" in out and "note: no main marker named for set team" in out
     bad = write(tmp_path / "bad.csv", "s,Q1,a,2,m1,9,,1,")
     assert main([str(bad)]) == 1 and "row 2" in capsys.readouterr().out
     assert main([str(tmp_path / "missing")]) == 2

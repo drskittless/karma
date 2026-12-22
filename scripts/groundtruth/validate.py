@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from eval.groundtruth import GroundTruthError, blank_count, human_agreement, load_marks_csv, load_scheme, primary_marks  # noqa: E402
+from eval.groundtruth import GroundTruthError, blank_count, human_agreement, load_marks_csv, load_scheme, select_main_marks  # noqa: E402
 from karma.marking.scheme import SchemeError                                                                           # noqa: E402
 
 
@@ -20,8 +20,10 @@ def check(path: Path) -> list[str]:
         if path.suffix == ".csv":
             items = load_marks_csv(path)
             agreement = human_agreement(items)
-            print(f"{path.name}: {len(items)} rows, {len(primary_marks(items))} primary marks, {blank_count(items)} blank, "
+            chosen, notes = select_main_marks(items)
+            print(f"{path.name}: {len(items)} rows, {len(chosen)} main-marker marks, {blank_count(items)} blank, "
                   f"{agreement[1] if agreement else 0} double-marked")
+            print("".join(f"note: {n}\n" for n in notes), end="")
         else:
             scheme = load_scheme(path)
             print(f"{path.name}: scheme {scheme.set_id} {scheme.version}, {len(scheme.questions)} questions")

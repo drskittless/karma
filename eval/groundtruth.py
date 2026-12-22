@@ -11,12 +11,15 @@ import re
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
+from typing import Mapping
 
 from .thresholds import SET_SPLITS, TEAM_SET, split_for, team_split
 from .tolerance import within
 
 COLUMNS = ("set_id", "question_id", "part", "max_marks", "marker", "mark", "step_marks_json", "page", "notes")
-PRIMARY_MARKER = "primary"
+# The main marker per paper (PHASE2_SPLIT.md section 3): marks.csv holds real marker names and "primary" means nothing.
+# Keys equal the set folder name and the marks.csv set_id, which are the keys of thresholds.SET_SPLITS.
+MAIN_MARKERS = {"cbse-30-2-1-W1": "Kshitij", "cbse-30-2-1-W2": "Parth", "cbse-30-2-1-W3": "Kshitij"}
 _NUMBER = re.compile(r"\d+(\.\d+)?|\d+/\d+")
 
 
@@ -113,28 +116,60 @@ def blank_count(items: list[GtItem]) -> int:
     return sum(i.mark is None for i in items)
 
 
-def primary_marks(items: list[GtItem]) -> list[GtItem]:
-    """One human reference per (set, question, part), skipping blank marks.
+def _set_name(set_id: str) -> str:
+    """Team rows are written `team:<writer>`; they all belong to the one team set."""
+    return TEAM_SET if set_id == TEAM_SET or set_id.startswith(TEAM_SET + ":") else set_id
 
-    PROVISIONAL (pending the integrator): the marker named "primary" if present, else the first marker in sorted order.
+
+def select_main_marks(items: list[GtItem], main_markers: Mapping[str, str] | None = None) -> tuple[list[GtItem], list[str]]:
+    """The main marker's row per (set, question, part), plus notes on what was skipped.
+
+    The main marker per set comes from MAIN_MARKERS, overridden or extended by `main_markers` (e.g. {"team": "..."}).
+    The match is exact and case-sensitive on the stripped name; sorted order is never used. An item is skipped (never
+    replaced by another marker's mark) when the main marker's mark is empty or the main marker has no row for it. A set
+    with no main marker named yields nothing and a note. A set with a main marker but no rows by it at all raises
+    GroundTruthError listing the markers present (a likely typo or wrong case).
     """
-    groups: dict[tuple, list[GtItem]] = {}
+    named = {**MAIN_MARKERS, **(main_markers or {})}
+    by_set: dict[str, list[GtItem]] = {}
     for item in items:
-        if item.mark is not None:
-            groups.setdefault(item.key, []).append(item)
-    chosen = []
-    for key in sorted(groups):
-        by_marker = {i.marker: i for i in groups[key]}
-        chosen.append(by_marker.get(PRIMARY_MARKER) or by_marker[min(by_marker)])
-    return chosen
+        by_set.setdefault(_set_name(item.set_id), []).append(item)
+    chosen: list[GtItem] = []
+    notes: list[str] = []
+    for name in sorted(by_set):
+        rows = by_set[name]
+        keys = {i.key for i in rows}
+        marker = (named.get(name) or "").strip()
+        if not marker:
+            notes.append(f"no main marker named for set {name}: {len(keys)} items skipped")
+            continue
+        if not any(i.marker == marker for i in rows):
+            raise GroundTruthError([f"set {name}: no rows by main marker {marker!r} (markers present: "
+                                    f"{', '.join(sorted({i.marker for i in rows}))})"])
+        mains = {i.key: i for i in rows if i.marker == marker}
+        empty = sum(m.mark is None for m in mains.values())
+        absent = len(keys) - len(mains)
+        chosen += [m for m in mains.values() if m.mark is not None]
+        if empty:
+            notes.append(f"set {name}: {empty} items skipped, main marker {marker}'s mark empty")
+        if absent:
+            notes.append(f"set {name}: {absent} items skipped, no row by main marker {marker}")
+    return sorted(chosen, key=lambda i: i.key), notes
 
 
-def human_agreement(items: list[GtItem]) -> tuple[int, int] | None:
-    """(pairs agreeing within K5, double-marked pairs) comparing the primary marker with the next one; None if none."""
-    primary = {i.key: i for i in primary_marks(items)}
+def primary_marks(items: list[GtItem], main_markers: Mapping[str, str] | None = None) -> list[GtItem]:
+    """The main marker's non-empty mark per (set, question, part); see `select_main_marks` for the rule and the notes."""
+    return select_main_marks(items, main_markers)[0]
+
+
+def human_agreement(items: list[GtItem], main_markers: Mapping[str, str] | None = None) -> tuple[int, int] | None:
+    """(pairs agreeing within K5, double-marked pairs): the main marker against the second marker; None if no pairs.
+
+    Only items where both marks are non-empty count. With several other markers the first in sorted name order is used.
+    """
     agree = n = 0
-    for key, ref in primary.items():
-        others = sorted((i for i in items if i.key == key and i.mark is not None and i.marker != ref.marker),
+    for ref in primary_marks(items, main_markers):
+        others = sorted((i for i in items if i.key == ref.key and i.mark is not None and i.marker != ref.marker),
                         key=lambda i: i.marker)
         if others:
             n += 1

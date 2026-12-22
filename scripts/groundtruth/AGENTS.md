@@ -4,7 +4,7 @@ Owner: Lane A (rajatgupta8845).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- `validate.py`: checks a `marks.csv`, a `scheme.json`, or a set folder holding both; prints counts and errors.
+- `validate.py`: checks a `marks.csv`, a `scheme.json`, or a set folder holding both; prints counts, errors and notes (items skipped because a set has no named main marker, or the main marker's mark is empty or missing).
 
 ## Public API
 - `python scripts/groundtruth/validate.py [path]`: exit 0 valid, 1 invalid, 2 nothing to validate.

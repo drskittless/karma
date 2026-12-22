@@ -22,7 +22,7 @@ from karma.contracts.marking import MarkRequest, MarkingService, validate_result
 
 from . import report
 from .groundtruth import (FormatUndefined, GroundTruthError, GtItem, GtSet, blank_count, discover, human_agreement,
-                          load_marks_csv, load_regions, load_scheme, load_team_questions, primary_marks)
+                          load_marks_csv, load_regions, load_scheme, load_team_questions, select_main_marks)
 from .metrics import Outcome, outcome_from_result, wilson_lower
 from .thresholds import load_thresholds, select_thresholds, write_thresholds
 
@@ -135,12 +135,12 @@ def evaluate(pairs_by_split: dict[str, list[Pair]], service: MarkingService, *, 
 
 
 def build_requests(gt_set: GtSet, scheme, items: list[GtItem]) -> list[Pair]:
-    """Turn primary marks into MarkRequests. Needs the answer-region map, whose format is undefined."""
+    """Turn main-marker marks into MarkRequests. Needs the answer-region map, whose format is undefined."""
     load_regions(gt_set.path / "regions.json")             # raises FormatUndefined until the integrator defines it
     raise NotImplementedError("map regions to answer crops and build requests with karma.contracts.from_scheme")
 
 
-def _gather(sets: list[GtSet]) -> tuple[list[Pair], int, tuple[int, int] | None]:
+def _gather(sets: list[GtSet], notes: list[str]) -> tuple[list[Pair], int, tuple[int, int] | None]:
     pairs: list[Pair] = []
     blank, agree, n_pairs = 0, 0, 0
     for gt_set in sets:
@@ -151,7 +151,9 @@ def _gather(sets: list[GtSet]) -> tuple[list[Pair], int, tuple[int, int] | None]
         blank += blank_count(items)
         if (pair := human_agreement(items)):
             agree, n_pairs = agree + pair[0], n_pairs + pair[1]
-        pairs += build_requests(gt_set, scheme, primary_marks(items))
+        chosen, main_notes = select_main_marks(items)
+        notes += main_notes
+        pairs += build_requests(gt_set, scheme, chosen)
     return pairs, blank, (agree, n_pairs) if n_pairs else None
 
 
@@ -198,16 +200,19 @@ def main(argv: list[str] | None = None) -> int:
     sets, notes = discover(data / "groundtruth", "final" if args.final else "calibration")
     reason, evaluation, kw = "; ".join([report.NOT_READY, *notes]), None, {}
     if sets:
+        gather_notes: list[str] = []
         try:
-            pairs, blank, agreement = _gather(sets)
+            pairs, blank, agreement = _gather(sets, gather_notes)
             kw = {"n_unmarked": blank, "agreement": agreement}
             split = "test" if args.final else "calibration"
             evaluation = evaluate({split: pairs}, _default_service(), final=args.final, base_thresholds=base)
         except FormatUndefined as exc:
-            reason = f"skipped: {exc}"
+            reason = "; ".join([f"skipped: {exc}", *gather_notes])
         except (GroundTruthError, SchemeError, OSError, ValueError) as exc:
             print(f"error: ground truth unusable: {exc}", file=sys.stderr)
             return 1
+    for note in gather_notes if sets else []:
+        print(f"note: {note}", file=sys.stderr)
     if evaluation:
         kw.update(n_errors=sum(r.errors for r in evaluation.runs),
                   seconds_per_question=evaluation.seconds_per_question,

@@ -11,8 +11,9 @@ Agent: see `.claude/agents/` for canonical roles.
 - `tolerance`: `tolerance(max_marks)`, `within(ai, human, max_marks)`. Marks are `Fraction`; floats raise `TypeError`.
 - `metrics`: `wilson_lower`, `cer`, `Outcome`, `outcome_from_result`, `summarise`.
 - `thresholds`: `SET_SPLITS`, `split_for`, `team_split`, `select_threshold`, `select_thresholds`, `load_thresholds`, `write_thresholds`.
-- `groundtruth`: `GtItem`, `load_marks_csv`, `primary_marks` (provisional: marker `primary`, else first sorted), `human_agreement`, `load_scheme`, `discover(root, mode)`; `load_team_questions` and `load_regions` raise `FormatUndefined` (GT-2 formats undefined).
+- `groundtruth`: `GtItem`, `load_marks_csv`, `MAIN_MARKERS`, `select_main_marks`, `primary_marks`, `human_agreement`, `load_scheme`, `discover(root, mode)`; `load_team_questions` and `load_regions` raise `FormatUndefined` (GT-2 formats undefined).
 - `harness`: `run(pairs, service, split)` (any `MarkingService`), `evaluate`, `summarise_at`, `main(argv)`: `python -m eval.harness [--final] [--write-thresholds] [--out DIR]`. `build_requests` is pending the `regions.json` format, so a run with data reports `skipped`.
+  - The reference human mark is the fixed main marker per paper (W1 Kshitij, W2 Parth, W3 Kshitij; `main_markers=` overrides, e.g. the team set once named). Match is exact and case-sensitive on the stripped name; never sorted order and never `primary`. An empty main mark or a missing main row skips the item (never the second marker's mark). A set with no main marker named yields nothing and a note; a set with no rows by its main marker raises `GroundTruthError`. `human_agreement` compares the main marker with the first other marker in sorted name order, only when both marks are non-empty.
 - `report`: `MetricRow`, `build_report`, `to_markdown` (aggregates only; statuses measured, failed, skipped).
 - `thresholds.json`: the calibrated confidence threshold per subject and step kind.
   - `status: "uncalibrated"` (or a null/missing threshold) means never auto-mark. Consumers must treat it that way.
