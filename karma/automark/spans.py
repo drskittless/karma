@@ -120,6 +120,19 @@ def _remaining_words(nq: str, nquestion: str) -> list[str]:
     return [w for w, c in zip(words, copied) if not c and w not in _STOP]
 
 
+def _on_word_edges(text: str, start: int, end: int) -> bool:
+    return (start == 0 or not text[start - 1].isalnum()) and (end == len(text) or not text[end].isalnum())
+
+
+def _find_whole_words(text: str, needle: str) -> int:
+    """Index of the first occurrence of ``needle`` that starts and ends on word boundaries, else -1
+    ("aerobic ..." must not verify inside "anaerobic ...")."""
+    at = text.find(needle)
+    while at >= 0 and not _on_word_edges(text, at, at + len(needle)):
+        at = text.find(needle, at + 1)
+    return at
+
+
 def verify_quote(quote: str, answer: str, question_text: str = "",
                  max_edit_ratio: float = MAX_EDIT_FRACTION) -> SpanMatch | None:
     """Locate ``quote`` in ``answer``: exact after normalising (score 1.0), else within ``max_edit_ratio`` edits
@@ -134,7 +147,7 @@ def verify_quote(quote: str, answer: str, question_text: str = "",
     if nquestion and (nq in nquestion or len(_remaining_words(nq, nquestion)) < MIN_QUOTE_WORDS):
         return None
     na, off = normalise(answer or "")
-    at = na.find(nq)
+    at = _find_whole_words(na, nq)
     if at >= 0:
         first, last, score = at, at + len(nq) - 1, 1.0
     else:
@@ -146,9 +159,15 @@ def verify_quote(quote: str, answer: str, question_text: str = "",
             return None
         last, edits = hit
         first = _start_of(nq, na, last, k)
+        first0, last0 = first, last
+        while first > 0 and na[first - 1].isalnum():        # a fuzzy span grows to whole words; growth costs score
+            first -= 1
+        while last + 1 < len(na) and na[last + 1].isalnum():
+            last += 1
+        grown = first0 - first + last - last0
         if nquestion and na[first:last + 1] in nquestion:
             return None
-        score = max(0.0, 1.0 - edits / len(nq))
+        score = max(0.0, 1.0 - (edits + grown) / len(nq))
     return SpanMatch(off[first], _original_end(answer, off[last]), score)
 
 
@@ -167,3 +186,11 @@ def keyword_overlap(step: SchemeStep, text: str) -> float:
     """Share of the step's content keywords (description and accepted phrases) that appear in ``text``."""
     keywords = _stems(" ".join((step.description, *step.accepted)))
     return len(keywords & _stems(text)) / len(keywords) if keywords else 0.0
+
+
+def scheme_word_share(steps, text: str) -> tuple[int, int]:
+    """(content words of ``text`` that are scheme keywords, content words that are not): keyword-stuffing check."""
+    keywords = set().union(*(_stems(" ".join((s.description, *s.accepted))) for s in steps)) if steps else set()
+    words = [_stem(w) for w in _words(normalise(text)[0])]
+    hits = sum(1 for w in words if w in keywords)
+    return hits, len(words) - hits
