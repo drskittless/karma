@@ -1,10 +1,15 @@
 """The real marking service for the web app. It uses the models reading.py has already loaded, so none loads twice."""
 from __future__ import annotations
 
+import io
+
+import numpy as np
+from PIL import Image
+
 from karma.automark import ChoiceMarker, LineReading, MathsMarker
 from karma.automark.service import QuestionMarker
 from karma.contracts.marking import MarkRequest, MarkResult
-from karma_ml.factory import TexTellerReader, normalise_box
+from karma_ml.factory import MAX_IMAGE_PIXELS, normalise_box
 from karma_web import reading
 from karma_web.config import Settings
 
@@ -18,7 +23,10 @@ class _SharedReader:
         self.error: reading.ReadingUnavailable | None = None
 
     def read(self, image: bytes) -> list[LineReading]:
-        bgr = TexTellerReader._decode(image)            # size and pixel limits, then decode
+        with Image.open(io.BytesIO(image)) as img:      # the endpoint limits the upload; its own PNG may be larger
+            if img.width * img.height > MAX_IMAGE_PIXELS:
+                raise ValueError("image has too many pixels")
+            bgr = np.ascontiguousarray(np.asarray(img.convert("RGB"))[:, :, ::-1])
         height, width = bgr.shape[:2]
         try:
             if self.name == "none":
