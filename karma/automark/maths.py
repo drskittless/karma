@@ -14,7 +14,7 @@ from .confidence import DEFAULT_THRESHOLD, clamp01, line_confidence, question_co
 from .protocols import AnswerReader
 
 MODEL = "karma-maths-marker"
-MODEL_VERSION = "maths-marker-2"
+MODEL_VERSION = "maths-marker-3"
 CHECK_SECONDS = 5.0                         # per answer: untrusted text must not keep the checker busy for hours
 _KINDS = ("maths_value", "maths_expr")
 _EV, _NOT, _REF = maths.Status.EVIDENCED, maths.Status.NOT_EVIDENCED, maths.Status.REFER
@@ -28,18 +28,31 @@ def _clip(text: str) -> str:
     return text if len(text) <= 200 else text[:199] + "…"
 
 
-# Units of two letters become one symbol each, so 5 cm, 5 mm and 5 m all differ. The checker refuses longer names.
-_UNITS = {"mm": "u_1", "cm": "u_2", "km": "u_3", "kg": "u_4"}
-_UNIT = re.compile(r"(?<=[\d)}])\s*(?:\\(?:mathrm|text)\s*\{[\s~]*(mm|cm|km|kg|m|s|g)\s*\}|(mm|cm|km|kg)(?![A-Za-z]))")
+# Units are read only when a scheme value carries one (`616 cm^2`). Two-letter units become one symbol each, so 5 cm,
+# 5 mm and 5 m all differ; the checker refuses longer names. One-letter units are ordinary letters.
+_UNITS = {"mm": "u_90001", "cm": "u_90002", "km": "u_90003", "kg": "u_90004"}
+_HAS_UNIT = re.compile(r"[\d)}]\s*(?:mm|cm|km|kg|m|s|g)(?![A-Za-z])")
+_UNIT = re.compile(r"(?<=[\d)}])(?:\\[,;: ]|[\s~])*"
+                   r"(?:\\(?:mathrm|text)\s*\{[\s~]*(mm|cm|km|kg|m|s|g)\s*\}|(mm|cm|km|kg)(?![A-Za-z]))")
+# `5 m 30 cm` would be multiplied out and equal `30 m 5 cm`; `616 m m` may be a badly read `616 mm`
+_ONE = r"(?:u_\{?9000[1-4]\}?|[msg])"
+_MIXED = re.compile(rf"(?<![A-Za-z\\])(?:u_\{{?9000[1-4]\}}?\d|{_ONE}\s+(?:\d|{_ONE}(?![A-Za-z])))")
+_LAST_UNIT = re.compile(r"(?<=[\d)])\s*(?:u_9000[1-4]|[msg])(?:\^\d)?\s*$")
+_ONLY_UNIT = re.compile(r"\W*(?:mm|cm|km|kg|m|s|g)\W*[23]?\W*", re.I)
 
 
 def _units(text):
-    return _UNIT.sub(lambda m: " " + _UNITS.get(m[1] or m[2], m[1]), text) if isinstance(text, str) else text
+    """Text with its units as symbols; empty, so unreadable, when units are mixed."""
+    if not isinstance(text, str):
+        return text
+    symbol = {u: f"u_{{{v[2:]}}}" for u, v in _UNITS.items()} if any(c in text for c in "\\{$") else _UNITS    # LaTeX needs braces
+    text = _UNIT.sub(lambda m: " " + symbol.get(m[1] or m[2], m[1]), text)
+    return "" if _MIXED.search(text) else text
 
 
 def _shown(text: str) -> str:
     for unit, symbol in _UNITS.items():
-        text = re.sub(rf"\s*{symbol}(?!\d)", f" {unit}", text)
+        text = re.sub(rf"\s*{symbol}(?!\d)", f" {unit}", text[:400])
     return text
 
 
@@ -69,7 +82,7 @@ _LABEL = re.compile(r"^(?:ans(?:wer)?|hence|so|thus|therefore|∴|⇒|=>)[\s:.=]
 
 def _says_something(text: str) -> bool:
     """Could this text state a value? Any digit, fraction sign, pi, infinity or equals sign counts."""
-    return any(ch.isnumeric() or ch in "=π∞\\" for ch in text)
+    return any(ch.isnumeric() or ch in "=π∞\\" for ch in text) or bool(_ONLY_UNIT.fullmatch(text))
 
 
 def _solution(line: str):
@@ -135,17 +148,19 @@ class MathsMarker:
             if not s.accepted:
                 return f"step {s.id} has no accepted value"
             try:
+                if any(_LAST_UNIT.search(v) and maths.parse(v).value == 0 for v in s.accepted if isinstance(v, str)):
+                    return f"step {s.id}: zero with a unit is not checkable"        # 0 cm would equal 0 kg
                 for text in (*s.accepted, *([s.check_method] if s.check_method else [])):
                     maths.parse(text)
             except Exception:
                 return f"step {s.id} scheme value is not checkable"
         return ""
 
-    def _lines(self, req: MarkRequest) -> tuple[list[tuple[str, float, tuple | None, str]], str, str]:
+    def _lines(self, req: MarkRequest, clean) -> tuple[list[tuple[str, float, tuple | None, str]], str, str]:
         """(text, confidence, box, text as read) per line, the source name, and a reason when no lines can be had."""
         if req.answer_text is not None and req.answer_text.strip():
             raw = req.answer_text.splitlines()
-            lines = [(try_linear(_units(t)) if any(c in t for c in "\\{$") else _units(t).strip(), self.text_confidence, None, t)
+            lines = [(try_linear(clean(t)) if any(c in t for c in "\\{$") else clean(t).strip(), self.text_confidence, None, t)
                      for t in raw if t.strip()]
             return lines, "text", ""
         if not req.answer_image:
@@ -156,17 +171,21 @@ class MathsMarker:
             readings = list(self.reader.read(req.answer_image))
         except Exception:
             return [], "", "reader unavailable"
-        return ([(try_linear(_units(r.text)) if r.latex else _units(r.text).strip(), line_confidence(r.confidence, r.min_conf), _box(r.box), r.text or "")
+        return ([(try_linear(clean(r.text)) if r.latex else clean(r.text).strip(), line_confidence(r.confidence, r.min_conf), _box(r.box), r.text or "")
                  for r in readings],
                 getattr(self.reader, "name", "reader"), "")
 
     def mark(self, req: MarkRequest) -> MarkResult:
         t0 = time.perf_counter()
-        req = replace(req, steps=tuple(replace(s, accepted=tuple(map(_units, s.accepted))) for s in req.steps))
+        with_units = any(isinstance(v, str) and _HAS_UNIT.search(v) for s in req.steps for v in s.accepted)
+        clean = _units if with_units else lambda text: text
+        if with_units:
+            req = replace(req, steps=tuple(replace(s, accepted=tuple(map(_units, s.accepted)),
+                                                   check_method=_units(s.check_method)) for s in req.steps))
         reason = self._precheck(req)
         if reason:
             return self._teacher(req, reason)
-        lines, source, reason = self._lines(req)
+        lines, source, reason = self._lines(req, clean)
         t1 = time.perf_counter()
         model = f"{MODEL}+{source}" if source else MODEL
         ms = lambda a, b: int((b - a) * 1000)
@@ -174,7 +193,7 @@ class MathsMarker:
             return self._teacher(req, reason or "answer not readable as checkable maths", model,
                                  timings={"read": ms(t0, t1), "check": 0, "total": ms(t0, t1)})
         try:
-            awards, status = self._check(req, lines)
+            awards, status = self._check(req, lines, clean)
         except _OutOfTime:
             t2 = time.perf_counter()
             return self._teacher(req, "too much to check in the time allowed", model,
@@ -188,13 +207,15 @@ class MathsMarker:
                               timings)
         why = "confidence below threshold" if all(s is _EV for s in status.values()) else "a step is not evidenced"
         total = sum((a.awarded for a in awards), Fraction(0))
-        if self.suggest and total > 0 and _REF not in status.values():      # a part-read answer gets no suggestion
+        # A step counts as missing only when every line could be read; otherwise it may be in the unread part.
+        all_read = all(_parses(t.removeprefix("=")) and c >= self.threshold for t, c, *_ in lines)
+        if self.suggest and total > 0 and _REF not in status.values() and (_NOT not in status.values() or all_read):
             return MarkResult(req.question_id, "teacher", total, req.max_marks, conf, tuple(awards),
                               why + ": the teacher marks", model, MODEL_VERSION, self.threshold, timings)
         zero = tuple(StepAward(a.step_id, Fraction(0), a.evidence, a.confidence, a.box) for a in awards)
         return self._teacher(req, why + ": the teacher marks", model, zero, conf, timings)
 
-    def _check(self, req: MarkRequest, lines):
+    def _check(self, req: MarkRequest, lines, clean):
         """Per-step awards (full marks when evidenced; the caller zeroes them on a teacher route) and statuses."""
         steps = req.steps
         raw = [r for *_, r in lines]
@@ -229,6 +250,10 @@ class MathsMarker:
                     theirs = _symbols(lines[j][0])
                     if j > first:               # `120`, `h = 120`, `120 m`, `2x+1 = 11`: it may be the final answer
                         return bool(mine & theirs) or not theirs or _says_something(raw[j]) or lines[j][1] < self.threshold
+                    if clean is _units and _LAST_UNIT.search(lines[j][0]):          # `17.5 kg`, then `17.5`
+                        number = _LAST_UNIT.sub("", lines[j][0])
+                        if any(_verify(number, v, "") is _EV for v in s.accepted):
+                            return True
                     if not mine & theirs:
                         return False
                     # 2x = 10 before x = 5 is working; 2x = 12 before x = 5 is a contradiction
@@ -237,10 +262,11 @@ class MathsMarker:
                 def unknown(j):             # a later line nobody can check that may state another final answer
                     if j <= first or explained[j] or unexplained[j]:
                         return False
-                    in_time()
-                    bare = _units(_LABEL.sub("", raw[j].strip(), count=1))
-                    if any(_verify(bare, v, "") is _EV for t in steps for v in t.accepted):
-                        return False            # "answer 118" repeats the accepted value
+                    bare = clean(_LABEL.sub("", raw[j].strip(), count=1))
+                    for v in {v for t in steps for v in t.accepted}:
+                        in_time()
+                        if _verify(bare, v, "") is _EV:
+                            return False        # "answer 118" repeats the accepted value
                     return _says_something(raw[j]) or lines[j][1] < self.threshold
 
                 clash = next((j for j in range(len(lines)) if unexplained[j] and conflicts(j)), None)
