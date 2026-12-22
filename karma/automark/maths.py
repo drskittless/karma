@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import time
+from dataclasses import replace
 from fractions import Fraction
 
 from karma.contracts.marking import MarkRequest, MarkResult, StepAward
@@ -25,6 +26,21 @@ class _OutOfTime(Exception):
 
 def _clip(text: str) -> str:
     return text if len(text) <= 200 else text[:199] + "…"
+
+
+# Units of two letters become one symbol each, so 5 cm, 5 mm and 5 m all differ. The checker refuses longer names.
+_UNITS = {"mm": "u_1", "cm": "u_2", "km": "u_3", "kg": "u_4"}
+_UNIT = re.compile(r"(?<=[\d)}])\s*(?:\\(?:mathrm|text)\s*\{[\s~]*(mm|cm|km|kg|m|s|g)\s*\}|(mm|cm|km|kg)(?![A-Za-z]))")
+
+
+def _units(text):
+    return _UNIT.sub(lambda m: " " + _UNITS.get(m[1] or m[2], m[1]), text) if isinstance(text, str) else text
+
+
+def _shown(text: str) -> str:
+    for unit, symbol in _UNITS.items():
+        text = re.sub(rf"\s*{symbol}(?!\d)", f" {unit}", text)
+    return text
 
 
 def _verify(line: str, value: str, method: str) -> maths.Status:
@@ -90,10 +106,11 @@ def _box(box):
 
 class MathsMarker:
     def __init__(self, reader: AnswerReader | None = None, *, threshold: float = DEFAULT_THRESHOLD,
-                 text_confidence: float = 1.0, max_lines: int = 60) -> None:
+                 text_confidence: float = 1.0, max_lines: int = 60, suggest: bool = False) -> None:
         if not 0.0 <= threshold <= 1.0 or not 0.0 <= text_confidence <= 1.0:
             raise ValueError("threshold and text_confidence must be between 0 and 1")
         self.reader, self.threshold, self.text_confidence, self.max_lines = reader, threshold, text_confidence, max_lines
+        self.suggest = suggest
 
     def _teacher(self, req: MarkRequest, reason: str, model: str = MODEL, steps=(), conf: float = 0.0,
                  timings=None) -> MarkResult:
@@ -128,7 +145,7 @@ class MathsMarker:
         """(text, confidence, box, text as read) per line, the source name, and a reason when no lines can be had."""
         if req.answer_text is not None and req.answer_text.strip():
             raw = req.answer_text.splitlines()
-            lines = [(try_linear(t) if any(c in t for c in "\\{$") else t.strip(), self.text_confidence, None, t)
+            lines = [(try_linear(_units(t)) if any(c in t for c in "\\{$") else _units(t).strip(), self.text_confidence, None, t)
                      for t in raw if t.strip()]
             return lines, "text", ""
         if not req.answer_image:
@@ -139,12 +156,13 @@ class MathsMarker:
             readings = list(self.reader.read(req.answer_image))
         except Exception:
             return [], "", "reader unavailable"
-        return ([(try_linear(r.text) if r.latex else r.text.strip(), line_confidence(r.confidence, r.min_conf), _box(r.box), r.text or "")
+        return ([(try_linear(_units(r.text)) if r.latex else _units(r.text).strip(), line_confidence(r.confidence, r.min_conf), _box(r.box), r.text or "")
                  for r in readings],
                 getattr(self.reader, "name", "reader"), "")
 
     def mark(self, req: MarkRequest) -> MarkResult:
         t0 = time.perf_counter()
+        req = replace(req, steps=tuple(replace(s, accepted=tuple(map(_units, s.accepted))) for s in req.steps))
         reason = self._precheck(req)
         if reason:
             return self._teacher(req, reason)
@@ -169,6 +187,10 @@ class MathsMarker:
                               "every step evidenced above the threshold", model, MODEL_VERSION, self.threshold,
                               timings)
         why = "confidence below threshold" if all(s is _EV for s in status.values()) else "a step is not evidenced"
+        total = sum((a.awarded for a in awards), Fraction(0))
+        if self.suggest and total > 0 and _REF not in status.values():      # a part-read answer gets no suggestion
+            return MarkResult(req.question_id, "teacher", total, req.max_marks, conf, tuple(awards),
+                              why + ": the teacher marks", model, MODEL_VERSION, self.threshold, timings)
         zero = tuple(StepAward(a.step_id, Fraction(0), a.evidence, a.confidence, a.box) for a in awards)
         return self._teacher(req, why + ": the teacher marks", model, zero, conf, timings)
 
@@ -216,7 +238,7 @@ class MathsMarker:
                     if j <= first or explained[j] or unexplained[j]:
                         return False
                     in_time()
-                    bare = _LABEL.sub("", raw[j].strip(), count=1)
+                    bare = _units(_LABEL.sub("", raw[j].strip(), count=1))
                     if any(_verify(bare, v, "") is _EV for t in steps for v in t.accepted):
                         return False            # "answer 118" repeats the accepted value
                     return _says_something(raw[j]) or lines[j][1] < self.threshold
@@ -244,6 +266,6 @@ class MathsMarker:
                 found[s.id] = (f"requires {', '.join(missing)}", found[s.id][1], None)
         label = {_EV: "evidenced", _NOT: "not evidenced", _REF: "refer"}
         awards = [StepAward(s.id, s.marks if status[s.id] is _EV else Fraction(0),
-                            _clip(f"{label[status[s.id]]}: {found[s.id][0]}"), clamp01(found[s.id][1]),
+                            _clip(_shown(f"{label[status[s.id]]}: {found[s.id][0]}")), clamp01(found[s.id][1]),
                             found[s.id][2]) for s in steps]
         return awards, status
