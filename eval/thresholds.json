@@ -1,0 +1,12 @@
+{
+  "calibration_sets": [
+    "cbse-30-2-1-W1"
+  ],
+  "min_auto": 20,
+  "split_rule": "W1 calibration; W2/W3 test; team set by sha256(team:writer), first 40% calibration",
+  "status": "uncalibrated",
+  "subjects": {},
+  "target": 0.95,
+  "tolerance": "K5",
+  "version": 1
+}
