@@ -4,10 +4,11 @@ Owner: Lane A (rajatgupta8845).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- `__init__.py`, `hwr/`
+- `__init__.py`, `hwr/`, `llm/` (llama.cpp server runner and JSON-schema client; see `llm/AGENTS.md`)
 
 ## Public API
 - Via `hwr/recognizers.py`; see `hwr/AGENTS.md`.
+- Via `llm/`: `LlamaServer`, `LlamaClient`; see `llm/AGENTS.md`.
 
 ## Depends on
 - `karma.paths` for model locations. Never import `karma_web` or `research`.
