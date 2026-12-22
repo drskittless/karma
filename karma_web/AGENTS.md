@@ -4,12 +4,12 @@ Owner: Lane B (parthmehrotra-py), except `config.py` (integrator, drskittless).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Lane B: `__init__.py`, `api.py`, `auth.py`, `autoscore.py`, `db.py`, `demo.py`, `deps.py`, `errors.py`, `main.py`, `migrate.py`, `pdfs.py`, `processing.py`, `purge.py`, `reading.py`, `schemas.py`, `scheme_flow.py`, `schemes_io.py`, `shadow_store.py`, `spa.py`, `state.py`, `storage.py`, `uploads.py`, `views.py`, `workspace_ops.py`, `xlsx.py`, `migrations/`, `routers/`
+- Lane B: `__init__.py`, `api.py`, `auth.py`, `autoscore.py`, `db.py`, `demo.py`, `deps.py`, `errors.py`, `main.py`, `marking_service.py`, `migrate.py`, `pdfs.py`, `processing.py`, `purge.py`, `reading.py`, `schemas.py`, `scheme_flow.py`, `schemes_io.py`, `shadow_store.py`, `spa.py`, `state.py`, `storage.py`, `uploads.py`, `views.py`, `workspace_ops.py`, `xlsx.py`, `migrations/`, `routers/`
 - Integrator: `config.py`
 
 ## Public API
-- `api.create_app`, `config.Settings`, `state.execute`/`load`/`audited`/`BookletState`, `db.make_engine`/`make_sessionmaker` and ORM models, `deps` guards (`current_user`, `need`, `exam_for`), `processing.Jobs`, `autoscore.score_booklet`, `reading.read_region`, `migrate.upgrade`.
-- Demo C validates standalone schemes and answers before calling MarkingService. It displays marks as strings and does not access booklet state.
+- `api.create_app`, `config.Settings`, `state.execute`/`load`/`audited`/`BookletState`, `db.make_engine`/`make_sessionmaker` and ORM models, `deps` guards (`current_user`, `need`, `exam_for`), `processing.Jobs`, `autoscore.score_booklet`, `reading.read_region`, `marking_service.QuestionService`, `migrate.upgrade`.
+- Demo C validates standalone schemes and answers before calling MarkingService. It marks one answer at a time with the models `reading.py` holds, saves nothing, and returns 503 when the reader is missing or busy. It displays marks as strings and does not access booklet state.
 
 ## Depends on
 - `karma` rules, `karma_ml.hwr` readers (via `reading.py`), SQLAlchemy, FastAPI.

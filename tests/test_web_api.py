@@ -563,7 +563,7 @@ def test_mark_question_image_awards_and_service_failure(client):
             {"step": "answer", "awarded": "0.50", "evidence_text": "4", "confidence": .99, "box": None},
         ],
         "reason": "Both steps supported", "model": "fake", "model_version": "test", "threshold": .95,
-        "timings": {"total": 7},
+        "timings": {"total": 7}, "lines_read": [], "provisional": True,
     }
     for service in (FailingService(), CheckingService({"Q1": replace(scripted, marks=Fraction(1))})):
         client.app.dependency_overrides[get_marking_service] = lambda: service

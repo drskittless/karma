@@ -2,6 +2,8 @@
 
 import base64
 import io
+import logging
+import threading
 import uuid
 from fractions import Fraction
 from typing import Annotated
@@ -12,16 +14,32 @@ from fastapi.routing import APIRoute
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
-from karma.contracts import FakeMarkingService, MarkRequest, MarkingService, SchemeStep, validate_result
-from karma_web import autoscore, pdfs, processing, schemes_io, shadow_store
+from karma.contracts import MarkRequest, MarkingService, SchemeStep, validate_result
+from karma_ml.factory import MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS
+from karma_web import autoscore, processing, schemes_io, shadow_store
 from karma_web.db import Booklet, Exam, MachineScore, Region, Transcription, User
-from karma_web.deps import _404, booklet_or_404, Cfg, DB, get_cfg, marking_state, Me, need, open_exam
-from karma_web.schemas import MachineDecideIn, MarkQuestionIn, MarkQuestionOut, MarkQuestionStepOut
+from karma_web.deps import _404, booklet_or_404, Cfg, current_user, DB, get_cfg, marking_state, Me, need, open_exam
+from karma_web.marking_service import QuestionService
+from karma_web.reading import ReadingUnavailable
+from karma_web.schemas import MachineDecideIn, LineReadOut, MarkQuestionIn, MarkQuestionOut, MarkQuestionStepOut
 from karma_web.state import audited, execute, load
 from karma_web.workspace_ops import _evidence_for, create_region
 
 router = APIRouter()
+log = logging.getLogger(__name__)
+_one_at_a_time = threading.Lock()                # reading takes many seconds of every CPU core
+_UPRIGHT = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180, 4: Image.Transpose.FLIP_TOP_BOTTOM,
+            5: Image.Transpose.TRANSPOSE, 6: Image.Transpose.ROTATE_270, 7: Image.Transpose.TRANSVERSE,
+            8: Image.Transpose.ROTATE_90}         # EXIF orientation tag -> how to turn the photo
+
+
+def _check_access(request: Request) -> None:
+    with request.app.state.sessions() as s:
+        need(current_user(s, request.headers.get("authorization")), "review_answers")
+    if _one_at_a_time.locked():             # refuse before reading tens of megabytes; mark_question checks again
+        raise HTTPException(503, "another answer is being marked; try again shortly")
 
 
 class _MarkQuestionRoute(APIRoute):
@@ -29,7 +47,8 @@ class _MarkQuestionRoute(APIRoute):
         handle = super().get_route_handler()
 
         async def bounded(request: Request):
-            image_limit = get_cfg(request).max_upload_mb * 1024 * 1024
+            await run_in_threadpool(_check_access, request)         # before the large body is read
+            image_limit = _image_limit(get_cfg(request))
             limit = 4 * ((image_limit + 2) // 3) + 4 * 1024 * 1024
             total = 0
 
@@ -52,8 +71,12 @@ class _MarkQuestionRoute(APIRoute):
         return bounded
 
 
-def get_marking_service() -> MarkingService:
-    return FakeMarkingService()
+def _image_limit(cfg) -> int:
+    return min(cfg.max_upload_mb * 1024 * 1024, MAX_IMAGE_BYTES)
+
+
+def get_marking_service(cfg: Cfg) -> MarkingService:
+    return QuestionService(cfg)
 
 
 def _answer_png(encoded: str, limit: int) -> bytes:
@@ -62,44 +85,64 @@ def _answer_png(encoded: str, limit: int) -> bytes:
     try:
         data = base64.b64decode(encoded, validate=True)
     except ValueError:
-        raise HTTPException(422, "answer_image must be base64-encoded PNG") from None
+        raise HTTPException(422, "answer_image must be a base64-encoded PNG or JPEG") from None
+    return upright_png(data, limit)
+
+
+def upright_png(data: bytes, limit: int) -> bytes:
+    """The upload as an upright RGB PNG on white paper, or a 413 or 422 HTTPException."""
     if len(data) > limit:
         raise HTTPException(413, "answer image is too large")
     try:
-        with Image.open(io.BytesIO(data), formats=("PNG",)) as img:
-            if img.width * img.height > pdfs.MAX_IMAGE_PIXELS:
+        with Image.open(io.BytesIO(data), formats=("PNG", "JPEG")) as img:
+            if img.width * img.height > MAX_IMAGE_PIXELS:
                 raise HTTPException(413, "answer image has too many pixels")
-        return pdfs.image_to_png(data)
+            if img.mode.startswith(("I", "F")):
+                raise HTTPException(422, "16-bit images are not supported: save the image as an 8-bit PNG or JPEG")
+            turn = _UPRIGHT.get(img.getexif().get(0x0112))                     # phone photos carry their rotation
+            if img.has_transparency_data:                                      # clear paper is white, not black
+                img = Image.alpha_composite(Image.new("RGBA", img.size, "white"), img.convert("RGBA"))
+            img = img.convert("RGB")
+            out = io.BytesIO()
+            (img.transpose(turn) if turn is not None else img).save(out, "PNG", compress_level=1)
+            return out.getvalue()
+    except HTTPException:
+        raise
     except Image.DecompressionBombError:
         raise HTTPException(413, "answer image has too many pixels") from None
-    except (OSError, SyntaxError, ValueError):
-        raise HTTPException(422, "answer_image must be a readable PNG") from None
+    except Exception:                       # untrusted bytes: damaged files and metadata fail in many ways
+        raise HTTPException(422, "answer_image must be a readable PNG or JPEG") from None
 
 
 def _display_mark(mark: Fraction) -> str:
-    return str(mark.numerator) if mark.denominator == 1 else format(mark, ".2f")
+    if mark.denominator == 1:
+        return str(mark.numerator)
+    return format(mark, ".2f") if (mark * 100).denominator == 1 else str(mark)       # never a rounded mark
 
 
 def mark_question(body: MarkQuestionIn, u: Me, cfg: Cfg,
                   service: Annotated[MarkingService, Depends(get_marking_service)]) -> MarkQuestionOut:
     """Mark one standalone answer. For example, send subject `maths`, question_id `Q1`,
     question_text `2 + 2?`, max_marks `1`, steps `[{"id":"s1","description":"Sum","kind":"exact","marks":1,
-    "accepted":["4"]}]`, and answer_text `4`. Alternatively send answer_image as a base64 PNG.
+    "accepted":["4"]}]`, and answer_text `4`. Alternatively send answer_image as a base64 PNG or JPEG.
+    Marks are provisional and nothing is saved. 503 means the reading model is missing or busy.
     Use integer, decimal-string, or fraction-string marks in the request.
     """
     need(u, "review_answers")
-    image = _answer_png(body.answer_image, cfg.max_upload_mb * 1024 * 1024) if body.answer_image is not None else None
-    req = MarkRequest(
-        question_id=body.question_id, subject=body.subject, question_text=body.question_text,
-        max_marks=Fraction(body.max_marks), answer_text=body.answer_text, answer_image=image,
-        option_id=body.option_id, or_group=body.or_group,
-        steps=tuple(SchemeStep(
-            id=step.id, description=step.description, marks=Fraction(step.marks), kind=step.kind,
-            accepted=tuple(step.accepted), requires=tuple(step.requires),
-            carry_forward=step.carry_forward, check_method=step.check_method,
-        ) for step in body.steps),
-    )
-    try:
+    if not _one_at_a_time.acquire(blocking=False):
+        raise HTTPException(503, "another answer is being marked; try again shortly")
+    try:                                    # decoding is inside too: one large photo needs hundreds of megabytes
+        image = _answer_png(body.answer_image, _image_limit(cfg)) if body.answer_image is not None else None
+        req = MarkRequest(
+            question_id=body.question_id, subject=body.subject, question_text=body.question_text,
+            max_marks=Fraction(body.max_marks), answer_text=body.answer_text, answer_image=image,
+            option_id=body.option_id, or_group=body.or_group,
+            steps=tuple(SchemeStep(
+                id=step.id, description=step.description, marks=Fraction(step.marks), kind=step.kind,
+                accepted=tuple(step.accepted), requires=tuple(step.requires),
+                carry_forward=step.carry_forward, check_method=step.check_method,
+            ) for step in body.steps),
+        )
         result = service.mark(req)
         validate_result(req, result)
         return MarkQuestionOut(
@@ -110,11 +153,21 @@ def mark_question(body: MarkQuestionIn, u: Me, cfg: Cfg,
                    for award in result.steps],
             reason=result.reason, model=result.model, model_version=result.model_version, threshold=result.threshold,
             timings=dict(result.timings_ms),
+            lines_read=[LineReadOut(text=line.text, confidence=line.confidence)
+                        for line in getattr(service, "lines_read", ())],
         )
-    except Exception:
-        return MarkQuestionOut(question_id=req.question_id, marks=None, max_marks=_display_mark(req.max_marks),
+    except HTTPException:
+        raise
+    except ReadingUnavailable as e:
+        log.warning("mark-question: reader unavailable (%s)", type(e).__name__)
+        raise HTTPException(503, "the handwriting reader is not available right now") from None
+    except Exception as e:
+        log.error("mark-question: marking failed (%s)", type(e).__name__)      # never the answer or the message
+        return MarkQuestionOut(question_id=body.question_id, marks=None, max_marks=_display_mark(Fraction(body.max_marks)),
                                confidence=0.0, route="teacher", steps=[], reason="Marking service failed",
                                model="", model_version="", threshold=1.0, timings={})
+    finally:
+        _one_at_a_time.release()
 
 
 router.add_api_route("/api/mark-question", mark_question, methods=["POST"], route_class_override=_MarkQuestionRoute)
