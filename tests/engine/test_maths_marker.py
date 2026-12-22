@@ -435,3 +435,19 @@ def test_long_lines_are_split_quickly():
 def test_no_suggestion_when_a_missing_step_may_be_in_an_unread_line(unread):
     reader = FakeReader([unread, line("x = 2")])
     assert run(request(TWO, 2, answer_text=None, answer_image=b"i"), reader, suggest=True).marks is None
+
+
+def test_an_earlier_line_read_unclearly_is_not_called_a_disagreement():
+    five = [step(accepted=("5",))]
+
+    def read(*lines):
+        result = run(request(five, answer_text=None, answer_image=b"i"), FakeReader([line(t, conf=c) for t, c in lines]))
+        assert_teacher(result)
+        return result.steps[0].evidence
+
+    assert read(("3x+7=22", 0.8), ("x=5", 0.999)) == "refer: the earlier line 3x+7=22 was read with low confidence"
+    assert "3x+7=25 disagrees with x=5" in read(("3x+7=25", 0.8), ("x=5", 0.999))             # wrong, however it was read
+    assert "2x=12 disagrees with x=5" in read(("3x+7=22", 0.8), ("2x=12", 0.999), ("x=5", 0.999))
+    assert "2x=10 disagrees with x=5" in read(("x=5", 0.999), ("2x=10", 0.8))                 # after the answer
+    clear = FakeReader([line("3x+7=22"), line("x=5")])
+    assert run(request(five, answer_text=None, answer_image=b"i"), clear).route == "auto"
