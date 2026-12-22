@@ -22,6 +22,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Test
 - `uv run --frozen python -m pytest -q tests/test_web_api.py tests/test_roles_workflow.py tests/test_route_inventory.py`
+- `tests/test_documents.py` exercises persisted maths retries, per-crop recovery and bounded model calls. The worker retains the per-model reservation until inference ends, including after a caller timeout.
 
 ## Last verified
 - 2026-12-22; owners and public API checked against code.

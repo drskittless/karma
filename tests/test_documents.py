@@ -5,8 +5,12 @@ from __future__ import annotations
 
 import csv
 import io
+from dataclasses import replace
+from threading import Event
 
-from karma_web import demo, processing
+import pytest
+
+from karma_web import demo, processing, reading
 from karma_web.api import create_app
 from karma_web.db import Document, DocumentPage, make_engine, make_sessionmaker
 from tests.test_web_api import (H, client, mark_all, op, ready_booklet, settings, setup_exam,  # noqa: F401
@@ -145,6 +149,83 @@ def test_interrupted_processing_resumes_after_restart(client, H, settings):
         s.refresh(d)
         assert d.status == "processed" and d.pages_done == 4
     assert app2 is not None
+
+
+def test_maths_isolates_bad_crop_and_caps_retries(client, H, settings, monkeypatch):
+    from karma_ml.hwr.recognizers import Reading
+    from karma_web.state import WRITE_LOCK
+
+    class Stub:
+        calls = []
+        fixed = False
+
+        def read_lines(self, img, boxes):
+            assert WRITE_LOCK.acquire(blocking=False)
+            WRITE_LOCK.release()
+            ys = tuple(round(y / img.shape[0], 1) for _, y, _, _ in boxes)
+            self.calls.append(ys)
+            if not self.fixed and any(y in (0.1, 0.4) for y in ys):
+                raise RuntimeError("bad crop")
+            return [Reading("x = 2", .9, box, .8) for box in boxes]
+
+    stub = Stub()
+    e, _ = setup_exam(client, H)
+    assert client.put(f"/api/exams/{e['id']}", json={"subject": "Mathematics"}, headers=H["admin"]).is_success
+    b = upload_booklet(client, H, e["id"])
+    settings = replace(settings, maths_model="stub-crop")
+    monkeypatch.setattr(processing, "_maths_model", lambda _: (stub, settings.maths_model))
+    monkeypatch.setattr(processing, "content_boxes", lambda p, _: [
+        [0.3, y, 0.3, 0.02] for y in {1: (0.2, 0.4), 2: (0.6,), 3: (0.1,), 4: ()}[p.page_no]])
+    sessions = make_sessionmaker(make_engine(settings.db_url))
+    with sessions() as s:
+        pk = s.query(Document).filter_by(doc_id=b["document"]["doc_id"]).one().id
+        for page in s.query(DocumentPage).filter_by(document_id=pk):
+            page.maths_lines = None
+        s.commit()
+
+    processing.process_document(sessions, settings, pk)
+    with sessions() as s:
+        p1, p2, p3, p4 = s.query(DocumentPage).filter_by(document_id=pk).order_by(DocumentPage.page_no).all()
+        assert len(p1.maths_lines) == len(p2.maths_lines) == 1
+        assert p1.maths_attempts == p2.maths_attempts == 0
+        assert p3.maths_lines is None and p3.maths_attempts == 1 and p4.maths_lines == []
+    assert stub.calls == [(0.2, 0.4), (0.2,), (0.4,), (0.6,), (0.1,)]
+
+    for _ in range(processing.MATHS_MAX_ATTEMPTS):
+        # Each call uses a new session and reloads the previous attempt from storage.
+        processing.process_document(sessions, settings, pk)
+    with sessions() as s:
+        assert not processing._missing_pages(s, s.get(Document, pk), settings)
+    assert stub.calls[4:] == [(0.1,)] * processing.MATHS_MAX_ATTEMPTS
+    events = client.get("/api/audit?limit=2000", headers=H["admin"]).json()["entries"]
+    assert sum(event["action"] == "maths_reading_failed" for event in events) == 1 + processing.MATHS_MAX_ATTEMPTS
+
+    assert client.post(f"/api/booklets/{b['id']}/pages/3/rotate", json={"revision": 1, "degrees": 90},
+                       headers=H["scanner"]).is_success
+    stub.fixed = True
+    processing.process_document(sessions, settings, pk)
+    with sessions() as s:
+        page = s.query(DocumentPage).filter_by(document_id=pk, page_no=3).one()
+        assert len(page.maths_lines) == 1 and page.maths_attempts == 0
+
+
+def test_inference_times_out_and_recovers_without_overlap():
+    started, release = Event(), Event()
+
+    def slow():
+        started.set()
+        release.wait(5)
+        return "late"
+
+    try:
+        with pytest.raises(reading.ReadingTimedOut):
+            reading.run_inference("stub-timeout", slow, timeout=0.15)
+        assert started.is_set()
+        with pytest.raises(reading.ReadingBusy):
+            reading.run_inference("stub-timeout", pytest.fail, "overlapping model call", timeout=0.05)
+    finally:
+        release.set()
+    assert reading.run_inference("stub-timeout", str, "recovered", timeout=2) == "recovered"
 
 
 def test_pdf_rendering_is_safe_from_concurrent_threads():

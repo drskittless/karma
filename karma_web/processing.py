@@ -38,7 +38,8 @@ KINDS = ("answer_booklet", "question_paper", "answer_key")
 ANGLES = (0, 90, 270)
 MIN_LINES_TO_DECIDE = 3                    # fewer lines than this at every angle: use the booklet majority angle
 MIN_TEXT_LAYER_CHARS = 20
-JOB_WAIT_S = 600.0                         # a background job waits this long for a model an interactive reading holds
+JOB_WAIT_S = 600.0                         # total inference deadline per background call
+MATHS_MAX_ATTEMPTS = 3
 LAYOUT_NOTE = ("layout detector not run: trained on printed documents (DocLayNet), not validated on answer "
                "booklets; answer regions are drawn or accepted by the examiner")
 
@@ -249,6 +250,7 @@ def rotate_view(s: Session, settings, row: DocumentPage, degrees: int, actor: st
         return {90: [1 - y - h, x, h, w], 180: [1 - x - w, 1 - y - h, w, h], 270: [y, 1 - x - w, h, w]}[degrees]
     row.lines = [{**ln, "box": [round(v, 4) for v in tf(ln["box"])]} for ln in (row.lines or [])]
     row.maths_lines = None                       # read at the old angle: re-read on the next processing run
+    row.maths_attempts = 0
     row.markers = find_markers(row.lines, row.page_no)
     row.rotation, row.rotation_basis = total, f"manual by {actor}"
 
@@ -261,8 +263,7 @@ def _lines(readings, W: int, H: int) -> list[dict]:
 
 def _read(model, img, key: str = ""):
     """One model call through reading's per-model lock (shared with interactive region readings)."""
-    with reading.inference(key, timeout=JOB_WAIT_S):
-        return model.read(img)
+    return reading.run_inference(key, model.read, img, timeout=JOB_WAIT_S)
 
 
 def _read_all_angles(model, img, key: str = "") -> dict[int, tuple[float, list, object]]:
@@ -282,7 +283,7 @@ def process_document(Sessions, settings, doc_pk: int) -> None:
     from karma_web.state import audited, load
     with Sessions() as s:
         d = s.get(Document, doc_pk)
-        if d is None or d.status == "processed" and not _missing_pages(s, d):
+        if d is None or d.status == "processed" and not _missing_pages(s, d, settings):
             return
         d.status, d.message = "processing", ""
         s.commit()
@@ -314,22 +315,27 @@ def process_document(Sessions, settings, doc_pk: int) -> None:
                 if len(layer.strip()) >= MIN_TEXT_LAYER_CHARS:
                     row.text_source, row.text, row.rotation_basis = "pdf_text", layer, "pdf"
                     counts["pdf_text"] += 1
-                elif model is not None:
+                elif model is not None and not model_err:
                     png, _ = storage.read(s, sha)
                     img = _decode(png)
-                    if d.kind == "answer_booklet":
-                        res = _read_all_angles(model, img, settings.hwr_model)
-                        best = max(res, key=lambda a: res[a][0])
-                        if max(len(v[1]) for v in res.values()) < MIN_LINES_TO_DECIDE:
-                            undecided.append((page_no, rev, sha, res))
-                            continue
-                        _fill(s, settings, row, best, res[best], model, f"best of {len(ANGLES)} angles")
+                    try:
+                        if d.kind == "answer_booklet":
+                            res = _read_all_angles(model, img, settings.hwr_model)
+                            best = max(res, key=lambda a: res[a][0])
+                            if max(len(v[1]) for v in res.values()) < MIN_LINES_TO_DECIDE:
+                                undecided.append((page_no, rev, sha, res))
+                                continue
+                            _fill(s, settings, row, best, res[best], model, f"best of {len(ANGLES)} angles")
+                        else:
+                            r = _read(model, img, settings.hwr_model)
+                            row.lines = _lines(r, img.shape[1], img.shape[0])
+                            row.text = _text(r)
+                            row.text_source, row.rotation_basis = f"model:{model.name}", "as scanned"
+                    except reading.ReadingUnavailable as ex:
+                        model_err = str(ex)
+                        counts["none"] += 1
                     else:
-                        r = _read(model, img, settings.hwr_model)
-                        row.lines = _lines(r, img.shape[1], img.shape[0])
-                        row.text = _text(r)
-                        row.text_source, row.rotation_basis = f"model:{model.name}", "as scanned"
-                    counts["model"] += 1
+                        counts["model"] += 1
                 else:
                     counts["none"] += 1
                 if d.kind == "answer_booklet":
@@ -436,74 +442,125 @@ def _maths_model(settings):
     return reading.maths_model(settings), settings.maths_model
 
 
+def _maths_pending(row: DocumentPage) -> bool:
+    return row.maths_lines is None and row.maths_attempts < MATHS_MAX_ATTEMPTS
+
+
+def _read_maths_crops(model, key, img, boxes, name):
+    from karma.scoring.latex import try_linear
+
+    readings, failures, unavailable = [], [], False
+    try:
+        readings = reading.run_inference(key, model.read_lines, img, boxes, timeout=JOB_WAIT_S)
+    except reading.ReadingUnavailable as ex:
+        return [], [{"error": _maths_error(ex)}], True
+    except Exception as ex:
+        if len(boxes) == 1:
+            failures.append({"box_px": boxes[0], "error": _maths_error(ex)})
+        else:
+            for box in boxes:
+                try:
+                    readings.extend(reading.run_inference(key, model.read_lines, img, [box], timeout=JOB_WAIT_S))
+                except Exception as crop_ex:
+                    failures.append({"box_px": box, "error": _maths_error(crop_ex)})
+                    if isinstance(crop_ex, reading.ReadingUnavailable):
+                        unavailable = True
+                        break
+
+    h, w = img.shape[:2]
+    out = []
+    for r in readings:
+        try:
+            x0, y0, x1, y1 = r.box
+            out.append({"latex": r.text, "text": try_linear(r.text),
+                        "confidence": round(float(r.confidence), 4),
+                        "min_conf": None if r.min_conf is None else round(float(r.min_conf), 4),
+                        "box": [round(x0 / w, 4), round(y0 / h, 4), round((x1 - x0) / w, 4),
+                                round((y1 - y0) / h, 4)], "model": name})
+        except Exception as ex:
+            failures.append({"error": _maths_error(ex)})
+    return out, failures, unavailable
+
+
+def _maths_error(ex: Exception) -> str:
+    return f"{type(ex).__name__}: {ex}"[:500]
+
+
 def _maths_pass(s: Session, settings, d: Document, keys: list[tuple[int, int]]) -> str:
-    """Second durable stage for maths-routed exams (D41): the maths reader reads each answer-content line once,
-    at the chosen page angle, into DocumentPage.maths_lines (NULL = not yet read; [] = no answer content). Line
-    boxes come from the stored PP-OCR lines (_merge_lines), so no second detector run. Pages are committed one by
-    one, so a restart reads only the pages still NULL. Raw readings, never marks. A failure leaves the document
-    processed, PP-OCR lines untouched and manual marking available; it is audited and noted. Returns the note."""
-    from karma_web.db import Exam
-    from karma_web.state import audited
+    """Persist each page attempt before inference and keep usable readings from a partial failure."""
+    from karma_ml.hwr.recognizers import _merge_lines, _union
+    from karma_web import autoscore
+    from karma_web.state import WRITE_LOCK, audited, load
+
     b = s.get(Booklet, d.booklet_pk)
-    exam = s.get(Exam, b.exam_id)
-    if exam.reader_kind() != "maths" or not settings.maths_model:
+    st = load(s, b)
+    if st.exam.reader_kind() != "maths" or not settings.maths_model:
         return ""
     views = {(p.page_no, p.revision): p for p in s.scalars(
         select(DocumentPage).where(DocumentPage.document_id == d.id)).all()}
-    rows = [views[k] for k in keys if k in views]
-    todo = [r for r in rows if r.maths_lines is None]
+    current = {(p.page_no, p.revision) for p in st.capture.current()}
+    rows = [views[k] for k in keys if k in current and k in views]
+    todo = [r for r in rows if _maths_pending(r)]
     if not todo:
         return _maths_note(rows, "")
-    t0, done, name = time.perf_counter(), 0, settings.maths_model
-    try:
-        from karma.scoring.latex import try_linear
-        from karma_ml.hwr.recognizers import _merge_lines, _union
-        from karma_web import autoscore
-        spans = None                                            # with an active scheme: its answer areas only
-        sc = autoscore.active_scheme(s, exam.id)
-        if sc is not None:
-            qids = {q["id"] for q in (sc.doc or {}).get("questions", [])}
-            spans = {}
-            for a in answer_areas(rows, views, qids):
-                spans.setdefault((a["page_no"], a["revision"]), []).append((a["y0"], a["y1"]))
-        model = key = None
-        for i, row in enumerate(todo, 1):
-            boxes = content_boxes(row, None if spans is None else spans.get((row.page_no, row.revision), []))
-            out = []
-            if boxes:
-                if model is None:                               # loaded only when a page has answer lines
-                    model, key = _maths_model(settings)
-                    name = getattr(model, "name", key)
-                img = _decode(storage.read(s, row.view_sha)[0])
-                H, W = img.shape[:2]
-                px = [(int(x * W), int(y * H), int(round((x + w) * W)), int(round((y + h) * H)))
-                      for x, y, w, h in boxes]
-                merged = [_union(ln) for ln in _merge_lines(px)]
-                with reading.inference(key, timeout=JOB_WAIT_S):
-                    readings = model.read_lines(img, merged)
-                for r in readings:
-                    x0, y0, x1, y1 = r.box
-                    out.append({"latex": r.text, "text": try_linear(r.text),
-                                "confidence": round(float(r.confidence), 4),
-                                "min_conf": None if r.min_conf is None else round(float(r.min_conf), 4),
-                                "box": [round(x0 / W, 4), round(y0 / H, 4), round((x1 - x0) / W, 4),
-                                        round((y1 - y0) / H, 4)],
-                                "model": name})
-            row.maths_lines = out
-            d.message = f"maths reading: page {i} of {len(todo)}"
+    t0, done, err, unavailable = time.perf_counter(), 0, "", False
+    key = name = settings.maths_model
+    model = None
+    sc = autoscore.active_scheme(s, st.exam.id)
+    spans = {}
+    if sc is not None:
+        qids = {q["id"] for q in (sc.doc or {}).get("questions", [])}
+        for a in answer_areas(rows, views, qids):
+            spans.setdefault((a["page_no"], a["revision"]), []).append((a["y0"], a["y1"]))
+
+    for i, row in enumerate(todo, 1):
+        with WRITE_LOCK:
+            s.refresh(row)
+            page = (row.page_no, row.revision)
+            if not _maths_pending(row) or page not in {(p.page_no, p.revision) for p in load(s, b).capture.current()}:
+                continue
+            boxes = content_boxes(row, None if sc is None else spans.get(page, []))
+            if not boxes:
+                row.maths_lines, row.maths_attempts = [], 0
+                s.commit()
+                done += 1
+                continue
+            if unavailable:
+                continue
+            sha = row.view_sha
+            row.maths_attempts += 1
+            attempt = row.maths_attempts
             s.commit()
-            done += 1
-    except Exception as ex:                                    # capture and manual marking stay available
-        s.rollback()
-        err = f"{type(ex).__name__}: {ex}"[:500]
+        try:
+            if model is None:
+                model, key = reading.run_inference(key, _maths_model, settings, timeout=JOB_WAIT_S)
+                name = getattr(model, "name", key)
+            img = _decode(storage.read(s, sha)[0])
+            h, w = img.shape[:2]
+            px = [(int(x * w), int(y * h), int(round((x + bw) * w)), int(round((y + bh) * h)))
+                  for x, y, bw, bh in boxes]
+            merged = [_union(ln) for ln in _merge_lines(px)]
+            out, failures, unavailable = _read_maths_crops(model, key, img, merged, name)
+        except Exception as ex:
+            out, failures = [], [{"error": _maths_error(ex)}]
+            unavailable = isinstance(ex, reading.ReadingUnavailable)
         with audited(s) as log:
-            log.append("system", "maths_reading_failed", doc_id=d.doc_id, booklet_id=b.booklet_id, model=name,
-                       pages=done, remaining=len(todo) - done, error=err)
-        return _maths_note(rows, err)
+            s.refresh(row)
+            if ((row.view_sha, row.maths_attempts) != (sha, attempt)
+                    or page not in {(p.page_no, p.revision) for p in load(s, b).capture.current()}):
+                continue
+            if failures:
+                err = failures[0]["error"]
+                log.append("system", "maths_reading_failed", doc_id=d.doc_id, booklet_id=b.booklet_id, model=name,
+                           page_no=page[0], revision=page[1], attempt=attempt, error=err, failures=failures)
+            if out or not failures:
+                row.maths_lines, row.maths_attempts = out, 0
+                done += 1
+            d.message = f"maths reading: page {i} of {len(todo)}"
     with audited(s) as log:
         log.append("system", "maths_reading_done", doc_id=d.doc_id, booklet_id=b.booklet_id, model=name,
                    pages=done, seconds=round(time.perf_counter() - t0, 2))
-    return _maths_note(rows, "")
+    return _maths_note(rows, err)
 
 
 def _maths_note(rows, err: str) -> str:
@@ -514,6 +571,8 @@ def _maths_note(rows, err: str) -> str:
     if err:
         note = "; ".join(x for x in (note, f"maths reading stopped ({err}); PP-OCR lines and manual marking "
                                            "remain available") if x)
+    if any(r.maths_lines is None and r.maths_attempts >= MATHS_MAX_ATTEMPTS for r in rows):
+        note = "; ".join(x for x in (note, "maths retry limit reached on unread pages") if x)
     return note
 
 
@@ -526,25 +585,24 @@ def _model(settings):
     if not settings.hwr_model:
         return None, "machine reading is switched off"
     try:
-        return reading._model(settings.hwr_model), ""
+        return reading.run_inference(settings.hwr_model, reading._model, settings.hwr_model, timeout=JOB_WAIT_S), ""
     except reading.ReadingUnavailable as e:
         return None, str(e)
 
 
-def _missing_pages(s: Session, d: Document) -> bool:
+def _missing_pages(s: Session, d: Document, settings=None) -> bool:
     if d.kind != "answer_booklet":
         return False
+    from karma_web.config import Settings
     from karma_web.state import load
     st = load(s, s.get(Booklet, d.booklet_pk))
-    have = {(p.page_no, p.revision) for p in s.scalars(select(DocumentPage).where(DocumentPage.document_id == d.id))}
-    if any((p.page_no, p.revision) not in have for p in st.capture.current()):
+    rows = {(p.page_no, p.revision): p
+            for p in s.scalars(select(DocumentPage).where(DocumentPage.document_id == d.id))}
+    current = [rows.get((p.page_no, p.revision)) for p in st.capture.current()]
+    if any(p is None for p in current):
         return True
-    from karma_web.db import Exam                                # maths reading still owed (failed, busy, new exam)
-    from karma_web.config import Settings
-    if not Settings().maths_model or s.get(Exam, s.get(Booklet, d.booklet_pk).exam_id).reader_kind() != "maths":
-        return False
-    return s.scalar(select(DocumentPage.id).where(DocumentPage.document_id == d.id,
-                                                  DocumentPage.maths_lines.is_(None)).limit(1)) is not None
+    return (bool((settings or Settings()).maths_model) and st.exam.reader_kind() == "maths"
+            and any(_maths_pending(p) for p in current))
 
 
 # ---------------------------------------------------------------------------------------------------------------

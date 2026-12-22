@@ -135,6 +135,7 @@ class DocumentPage(Base):
     seconds: Mapped[float] = mapped_column(Float, default=0.0)                # measured processing time
     quality: Mapped[dict] = mapped_column(JSON, default=dict)                 # {sharpness, edge_ink, flags}
     maths_lines: Mapped[list | None] = mapped_column(JSON, nullable=True)     # maths reader output; NULL = not yet read
+    maths_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

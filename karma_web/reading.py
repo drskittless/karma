@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import io
 import threading
-from contextlib import contextmanager
+import time
+from concurrent.futures import Future, wait
+from contextlib import ExitStack, contextmanager
 
 _lock = threading.Lock()                       # guards loading (_models, _errors); held for the whole load
 _models: dict[str, object] = {}
@@ -25,6 +27,10 @@ class ReadingUnavailable(RuntimeError):
 
 class ReadingBusy(ReadingUnavailable):
     """The model is busy with another reading for longer than the timeout (the API answers 503)."""
+
+
+class ReadingTimedOut(ReadingUnavailable):
+    """The model did not finish by the caller's deadline."""
 
 
 def _model(name: str):
@@ -54,7 +60,7 @@ def maths_model(settings=None):
 
 @contextmanager
 def inference(name: str, timeout: float = INFERENCE_TIMEOUT_S):
-    """Serialise inference per model: `with inference(name): model.read(...)`. ReadingBusy after `timeout` s."""
+    """Acquire the model lock for synchronous callers, with a bounded acquisition wait."""
     with _busy_lock:
         lock = _busy.setdefault(name, threading.Lock())
     if not lock.acquire(timeout=timeout):
@@ -63,6 +69,33 @@ def inference(name: str, timeout: float = INFERENCE_TIMEOUT_S):
         yield
     finally:
         lock.release()
+
+
+def run_inference(name: str, fn, *args, timeout: float | None = None):
+    """Bound the caller's wait, keeping the model reserved until actual execution ends."""
+    deadline = time.monotonic() + (INFERENCE_TIMEOUT_S if timeout is None else timeout)
+    reservation = ExitStack()
+    result = Future()
+
+    def run():
+        try:
+            with reservation:
+                if time.monotonic() >= deadline:
+                    raise ReadingTimedOut(f"reading model '{name}' timed out")
+                value = fn(*args)
+        except BaseException as exc:
+            result.set_exception(exc)
+        else:
+            result.set_result(value)
+    reservation.enter_context(inference(name, timeout=max(0, deadline - time.monotonic())))
+    try:
+        threading.Thread(target=run, name="karma-inference", daemon=True).start()
+    except BaseException:
+        reservation.close()
+        raise
+    if not wait([result], max(0, deadline - time.monotonic())).done or time.monotonic() >= deadline:
+        raise ReadingTimedOut(f"reading model '{name}' timed out")
+    return result.result()
 
 
 def _status(name: str) -> dict:
@@ -105,9 +138,11 @@ def read_region(png: bytes, box: tuple[float, float, float, float], model_name: 
     crop = img.crop((int(x * W), int(y * H), int((x + w) * W), int((y + h) * H)))
     if crop.width < 8 or crop.height < 8:
         raise ValueError("region too small to read")
-    m = _model(model_name)
-    with inference(model_name):
-        readings = m.read(np.asarray(crop)[:, :, ::-1].copy())
+    def read_crop():
+        model = _model(model_name)
+        return model, model.read(np.asarray(crop)[:, :, ::-1].copy())
+
+    m, readings = run_inference(model_name, read_crop)
     conf = (sum(r.confidence for r in readings) / len(readings)) if readings else None
     if maths:
         from karma.scoring.latex import try_linear
