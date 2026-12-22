@@ -8,6 +8,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Public API
 - One `router` per module, included by `karma_web/api.py`. Handler names define OpenAPI operation IDs.
+- `machine.py` exposes `POST /api/mark-question` to teachers and admins for standalone questions.
 
 ## Depends on
 - `karma_web` deps/state/db and `karma` rules.

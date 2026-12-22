@@ -360,3 +360,128 @@ def test_stored_page_images_are_served_and_checked(client, H, settings):
     r = client.get(f"/api/files/{sha}", headers=H["teacher"])
     assert r.status_code == 200 and r.content[:4] == b"\x89PNG"
     assert client.get(f"/api/files/{sha}").status_code == 401
+
+
+def _standalone_question():
+    return {
+        "question_id": "Q1", "subject": "maths", "question_text": "What is 2 + 2?", "max_marks": "3/2",
+        "steps": [
+            {"id": "work", "description": "Show the sum", "kind": "maths_expr", "marks": 1},
+            {"id": "answer", "description": "State the result", "kind": "maths_value", "marks": "0.5",
+             "accepted": ["4"], "requires": ["work"]},
+        ],
+        "answer_text": "2 + 2 = 4",
+    }
+
+
+def test_mark_question_permissions_and_safe_default(client, H):
+    path = "/api/mark-question"
+    body = _standalone_question()
+    assert client.post(path, json=body).status_code == 401
+    assert client.post(path, json=body, headers=H["scanner"]).status_code == 403
+    for role in ("admin", "teacher2"):
+        response = client.post(path, json=body, headers=H[role])
+        assert response.status_code == 200
+        result = response.json()
+        assert (result["route"], result["marks"], result["max_marks"]) == ("teacher", None, "1.50")
+
+
+def test_mark_question_validation(client):
+    path = "/api/mark-question"
+    headers = h(client, "teacher")
+    body = _standalone_question()
+    image_body = {**body, "answer_text": None}
+    for invalid in (
+        {**body, "answer_text": None},
+        {**body, "answer_text": "  "},
+        {**body, "answer_image": "both"},
+        {**image_body, "answer_image": "!!"},
+        {**image_body, "answer_image": "iVBORw0KGgo="},  # PNG header without a readable image
+        {**body, "max_marks": "1e999999999999"},
+        {**body, "max_marks": "1/0"},
+        {**body, "max_marks": 1.5},
+        {**body, "max_marks": 2},
+        {**body, "max_marks": 0},
+        {**body, "max_marks": "0.50", "steps": [{**body["steps"][0], "marks": 0}, body["steps"][1]]},
+        {**body, "subject": "science"},
+        {**body, "steps": [{**body["steps"][0], "kind": "unsupported"}, body["steps"][1]]},
+        {**body, "steps": [{**body["steps"][0], "id": "answer"}, body["steps"][1]]},
+        {**body, "steps": [{**body["steps"][0], "requires": ["absent"]}, body["steps"][1]]},
+        {**body, "steps": [{**body["steps"][0], "requires": ["answer"]}, body["steps"][1]]},
+        {**body, "answer_image": {"private_answer_input": "redact me"}},
+    ):
+        response = client.post(path, json=invalid, headers=headers)
+        assert response.status_code == 422, response.text
+        assert "redact me" not in response.text
+
+
+def test_mark_question_upload_limits(client):
+    from dataclasses import replace
+
+    client.app.state.settings = replace(client.app.state.settings, max_upload_mb=1)
+    path = "/api/mark-question"
+    headers = h(client, "teacher")
+    body = {**_standalone_question(), "answer_text": None, "answer_image": "A" * (2 * 1024 * 1024)}
+    response = client.post(path, json=body, headers=headers)
+    assert response.status_code == 413 and response.json()["detail"] == "answer image is too large"
+    response = client.post(path, content=b" " * (6 * 1024 * 1024), headers=headers)
+    assert response.status_code == 413 and response.json()["detail"] == "marking request is too large"
+
+
+def test_mark_question_image_awards_and_service_failure(client):
+    import base64
+    import io
+    from dataclasses import replace
+    from fractions import Fraction
+
+    from PIL import Image
+
+    from karma.contracts import FakeMarkingService, MarkResult, StepAward
+    from karma_web.routers.machine import get_marking_service
+
+    stream = io.BytesIO()
+    Image.new("RGB", (8, 6), "white").save(stream, "PNG")
+    body = {**_standalone_question(), "answer_text": None,
+            "answer_image": base64.b64encode(stream.getvalue()).decode("ascii")}
+    scripted = MarkResult(
+        question_id="Q1", marks=Fraction(3, 2), max_marks=Fraction(3, 2), route="auto", confidence=.98,
+        steps=(StepAward("work", Fraction(1), "2 + 2", .98, (0., 0., .5, .5)),
+               StepAward("answer", Fraction(1, 2), "4", .99)),
+        reason="Both steps supported", model="fake", model_version="test", threshold=.95, timings_ms={"total": 7},
+    )
+
+    class CheckingService(FakeMarkingService):
+        def mark(self, req):
+            assert req.answer_text is None
+            with Image.open(io.BytesIO(req.answer_image)) as img:
+                assert img.format == "PNG" and img.size == (8, 6)
+            assert req.max_marks == Fraction(3, 2)
+            assert req.steps[1].accepted == ("4",) and req.steps[1].requires == ("work",)
+            return super().mark(req)
+
+    class FailingService:
+        def mark(self, req):
+            raise RuntimeError("private service error")
+
+    path = "/api/mark-question"
+    headers = h(client, "teacher")
+    client.app.dependency_overrides[get_marking_service] = lambda: CheckingService({"Q1": scripted})
+    response = client.post(path, json=body, headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {
+        "question_id": "Q1", "route": "auto", "marks": "1.50", "max_marks": "1.50", "confidence": .98,
+        "steps": [
+            {"step": "work", "awarded": "1", "evidence_text": "2 + 2", "confidence": .98,
+             "box": [0., 0., .5, .5]},
+            {"step": "answer", "awarded": "0.50", "evidence_text": "4", "confidence": .99, "box": None},
+        ],
+        "reason": "Both steps supported", "model": "fake", "model_version": "test", "threshold": .95,
+        "timings": {"total": 7},
+    }
+    for service in (FailingService(), CheckingService({"Q1": replace(scripted, marks=Fraction(1))})):
+        client.app.dependency_overrides[get_marking_service] = lambda: service
+        response = client.post(path, json=body, headers=headers)
+        assert response.status_code == 200
+        result = response.json()
+        assert (result["route"], result["marks"], result["steps"]) == ("teacher", None, [])
+        assert "private service error" not in response.text

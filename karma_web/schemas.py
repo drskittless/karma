@@ -1,7 +1,12 @@
-"""Request bodies for the HTTP API."""
+"""Request and response bodies for the HTTP API."""
 
-from pydantic import BaseModel, Field, field_validator
+from fractions import Fraction
+from graphlib import CycleError, TopologicalSorter
+from typing import Annotated
 
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+
+from karma.contracts.marking import Route, StepKind, Subject
 from karma_web import pdfs
 
 
@@ -130,6 +135,86 @@ class ReaderIn(BaseModel):
 class MachineDecideIn(BaseModel):
     decision: str = Field(pattern=r"^(award|no_award|hold)$")
     reason: str = Field(default="", max_length=500)
+
+
+_MarkId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+_MarkInput = (
+    Annotated[int, Field(strict=True, ge=0, le=10**12)]
+    | Annotated[str, StringConstraints(max_length=24, pattern=r"^[0-9]+(?:\.[0-9]+|/[1-9][0-9]*)?$")]
+)
+
+
+class MarkQuestionStepIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    id: _MarkId
+    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1024)]
+    marks: _MarkInput
+    kind: StepKind
+    accepted: list[Annotated[str, StringConstraints(max_length=512)]] = Field(default_factory=list, max_length=8)
+    requires: list[_MarkId] = Field(default_factory=list, max_length=32)
+    carry_forward: bool = False
+    check_method: str = Field(default="", max_length=128)
+
+
+class MarkQuestionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    question_id: _MarkId
+    subject: Subject
+    question_text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)]
+    max_marks: _MarkInput
+    steps: list[MarkQuestionStepIn] = Field(min_length=1, max_length=32)
+    answer_image: str | None = Field(default=None, min_length=1, description="Base64-encoded PNG")
+    answer_text: str | None = Field(default=None, max_length=20_000)
+    option_id: _MarkId | None = None
+    or_group: _MarkId | None = None
+
+    @model_validator(mode="after")
+    def check_request(self):
+        if (self.answer_image is None) == (self.answer_text is None):
+            raise ValueError("provide exactly one of answer_image and answer_text")
+        if self.answer_text is not None and not self.answer_text.strip():
+            raise ValueError("answer_text must not be blank")
+        maximum = Fraction(self.max_marks)
+        marks = [Fraction(step.marks) for step in self.steps]
+        if any(mark <= 0 for mark in marks):
+            raise ValueError("each step must have positive marks")
+        if maximum <= 0 or sum(marks) != maximum:
+            raise ValueError("step marks must sum to the positive question maximum")
+        prereqs = {step.id: step.requires for step in self.steps}
+        if len(prereqs) != len(self.steps):
+            raise ValueError("step IDs must be unique")
+        for required in prereqs.values():
+            if len(set(required)) != len(required) or any(step not in prereqs for step in required):
+                raise ValueError("prerequisites must reference distinct step IDs")
+        try:
+            TopologicalSorter(prereqs).prepare()
+        except CycleError:
+            raise ValueError("step prerequisites must be acyclic") from None
+        return self
+
+
+class MarkQuestionStepOut(BaseModel):
+    step: str
+    awarded: str
+    evidence_text: str
+    confidence: float
+    box: tuple[float, float, float, float] | None
+
+
+class MarkQuestionOut(BaseModel):
+    question_id: str
+    marks: str | None
+    max_marks: str
+    confidence: float
+    route: Route
+    steps: list[MarkQuestionStepOut]
+    reason: str
+    model: str
+    model_version: str
+    threshold: float
+    timings: dict[str, int]
 
 
 class AiConfigIn(BaseModel):

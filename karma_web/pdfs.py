@@ -8,6 +8,7 @@ import io
 import threading
 
 MAX_PAGES = 64
+MAX_IMAGE_PIXELS = 60_000_000
 # PDFium is not thread-safe: concurrent use (an upload request while the background job renders) crashed the
 # process-wide library with an access violation. Every PDFium call goes through this lock.
 _PDFIUM_LOCK = threading.Lock()
@@ -52,7 +53,7 @@ def image_to_png(data: bytes) -> bytes:
         img = Image.open(io.BytesIO(data)).convert("RGB")
     except Exception as e:
         raise PdfError(f"not a readable image: {e}") from e
-    if img.width * img.height > 60_000_000:
+    if img.width * img.height > MAX_IMAGE_PIXELS:
         raise PdfError("image too large")
     buf = io.BytesIO()
     img.save(buf, "PNG")
