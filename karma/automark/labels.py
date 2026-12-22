@@ -91,7 +91,8 @@ def _names(description: str, question: str) -> set[str]:
     things = {thing} if thing else _asked_of(name, question)
     full = {name}
     if name in ("interest", "simple interest") and not re.search(r"compound|\bc\.?i\b", f"{description.lower()} {question}"):
-        if name == "simple interest" or "simple interest" in question:
+        kinds = re.sub(r"(?:rate|per ?cent) of interest|interest rate", "", question).count("interest")
+        if name == "simple interest" or ("simple interest" in question and kinds == 1):
             full = {"interest", "simple interest"}
     if name == "amount" and thing:          # the amount of tax is not the amount
         full = set()

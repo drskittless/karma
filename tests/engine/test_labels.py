@@ -107,6 +107,7 @@ def test_products_of_variables_are_not_words(description, answer):
     (["Curved surface area"], "", {"curvedsurfacearea", "CSA"}),
     (["HCF"], "", {"highestcommonfactor", "HCF"}), (["Correct sum"], "", {"sum"}),
     (["Interest"], "simple interest and compound interest", {"interest"}),
+    (["Interest"], "simple interest at a rate of interest of 8%", {"interest", "simpleinterest", "SI"}),
     (["Compound interest"], "simple interest and compound interest", {"compoundinterest", "CI"}),
     (["Area", "Area"], "", set()), (["Value of x"], "Solve x + 1 = 2.", {"value", "valueofx", "valueofthex"}),
 ])
@@ -143,6 +144,7 @@ def test_long_labels_are_handled_quickly():
     ("Amount of tax", "180", "", "Total amount = 180"), ("Amount of tax", "180", "", "Amount = 180"),
     ("Interest", "1298.56", "Ram borrows 5000 at 8% simple interest. Shyam borrows it at 8% interest compounded annually. "
      "Find the interest Shyam pays.", "SI = 1298.56"),
+    ("Interest", "1298.56", "Find the simple interest and the interest when it is added yearly.", "SI = 1298.56"),
 ])
 def test_the_name_of_another_quantity_is_never_a_label(description, value, question, answer):
     steps = [(description, (value,))]
