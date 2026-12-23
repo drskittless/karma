@@ -1,0 +1,10 @@
+# defence in depth: data, readings and weights belong in KARMA_DATA_DIR, never here
+annotations.json
+readings.json
+*.joblib
+metrics.json
+data/
+raw/
+weights/
+pages/
+crops/
