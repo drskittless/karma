@@ -4,7 +4,7 @@ Positives : each attempted criterion with its own evidence readings (label = pro
 Negatives : the same evidence paired with the expected answer of other criteria in that booklet
             (synthetic - the sample has almost no real wrong answers; see README).
 Split     : whole booklets (config.VAL_STUDENTS held out).
-    python -m karma_train.train_matcher [--neg 4]
+    python -m research.karma_train.train_matcher [--neg 4]
 """
 import argparse
 import json
@@ -75,13 +75,13 @@ def main():
         res[k] = scores(y[va], p, 0.5); print(k, res[k])
     best = max(res, key=lambda k: (res[k]["ap"] or 0, res[k]["auc"] or 0))
     m = models[best]
-    # thresholds: auto-award when p >= hi, auto-zero when p <= lo, else teacher review
+    # threshold: propose full marks when p >= hi; everything else goes to a teacher (there is no automatic zero)
     p = m.predict_proba(X[va])[:, 1]
     hi = float(np.quantile(p[y[va] == 0], 0.99)) if (y[va] == 0).any() else 0.9
-    hi = min(max(hi, 0.5), 0.98); lo = 0.1
-    out = C.MATCHER; out.mkdir(parents=True, exist_ok=True)
-    joblib.dump({"model": m, "features": FEATURES, "kind": best, "thr_award": hi, "thr_zero": lo}, out / "matcher.joblib")
-    meta = {"chosen": best, "val": res, "thr_award": hi, "thr_zero": lo, "neg_per_pos": a.neg,
+    hi = min(max(hi, 0.5), 0.98)
+    out = C.ensure_dir(C.MATCHER)
+    joblib.dump({"model": m, "features": FEATURES, "kind": best, "thr_award": hi}, out / "matcher.joblib")
+    meta = {"chosen": best, "val": res, "thr_award": hi, "neg_per_pos": a.neg,
             "val_students": sorted(C.VAL_STUDENTS), "features": FEATURES,
             "caveat": "negatives are synthetic (mismatched expected answers); real wrong answers are absent from the sample"}
     if best == "logreg":

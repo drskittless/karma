@@ -1,6 +1,6 @@
 """Handwriting readers using the pretrained weights in weights/pretrained (no training here).
 
-* PPOCR   : PP-OCRv5 server detector (DB) + recogniser (CTC), ONNX. Ported from D:\\karma\\karma_ml\\hwr\\recognizers.py
+* PPOCR   : PP-OCRv5 server detector (DB) + recogniser (CTC), ONNX. Ported from karma_ml/hwr/recognizers.py
             (KARMA repo), with paths pointed at this project's weights folder.
 * TrOCR   : microsoft/trocr-{small,base}-handwritten, reads each detected text line.
 Lines are found with the PP-OCRv5 detector for both readers.

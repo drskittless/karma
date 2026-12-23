@@ -1,7 +1,7 @@
 """Render every booklet page from the ORIGINAL PDF (never the annotated one) and join the JSON labels.
 
 Output: data/pages/<student>/p###.png, data/crops/<region id>.png, data/annotations.json
-    python -m karma_train.build_dataset
+    python -m research.karma_train.build_dataset
 """
 import json
 from pathlib import Path
@@ -18,6 +18,7 @@ def booklets():
 
 
 def main():
+    C.ensure_dir(C.DATA); C.ensure_dir(C.PAGES); C.ensure_dir(C.CROPS)
     out = {"dpi": C.RENDER_DPI, "classes": C.DET_CLASSES, "booklets": []}
     scale = C.RENDER_DPI / 72
     for d in booklets():
@@ -26,7 +27,7 @@ def main():
         assess = json.loads(next(d.glob("*_Assessment.json")).read_text(encoding="utf-8"))
         pdf = pdfium.PdfDocument(str(next(d.glob("*_01_Original.pdf"))))
         pdir = C.PAGES / sid
-        pdir.mkdir(parents=True, exist_ok=True)
+        C.ensure_dir(pdir)
         pages = []
         for i in range(len(pdf)):
             path = pdir / f"p{i + 1:03d}.png"
@@ -73,7 +74,7 @@ def main():
         nb = sum(len(p["boxes"]) for p in pages)
         print(f"{sid}: {len(pages)} pages, {nb} boxes, {len(crits)} criteria"
               + (f", MISSING evidence {sum(len(c['missing_evidence']) for c in crits)}" if any(c['missing_evidence'] for c in crits) else ""))
-    C.ANNOTATIONS.write_text(json.dumps(out, indent=1), encoding="utf-8")
+    C.out_file(C.ANNOTATIONS).write_text(json.dumps(out, indent=1), encoding="utf-8")
     print("wrote", C.ANNOTATIONS)
 
 

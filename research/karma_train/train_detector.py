@@ -2,8 +2,8 @@
 
 Classes: answer_region (green boxes) and evidence (orange boxes). Split by whole booklet (config.VAL_STUDENTS).
 CPU-only. Writes weights/trained/region_detector/{best.pt,last.pt,metrics.json}; log in runs/.
-    python -m karma_train.train_detector --epochs 20
-    python -m karma_train.train_detector --resume
+    python -m research.karma_train.train_detector --epochs 20
+    python -m research.karma_train.train_detector --resume
 """
 import argparse
 import json
@@ -133,8 +133,8 @@ def main():
     ap.add_argument("--resume", action="store_true")
     a = ap.parse_args()
     torch.set_num_threads(a.threads); random.seed(0); torch.manual_seed(0)
-    out = C.REGION_DETECTOR; out.mkdir(parents=True, exist_ok=True)
-    log = open(C.RUNS / "region_detector.log", "a", encoding="utf-8")
+    out = C.ensure_dir(C.REGION_DETECTOR)
+    log = open(C.out_file(C.RUNS / "region_detector.log"), "a", encoding="utf-8")
     say = lambda s: (print(s, flush=True), log.write(s + "\n"), log.flush())
 
     train_items, val_items = load_pages("train"), load_pages("val")
