@@ -13,7 +13,8 @@ from karma.marking.workspace import AUTO_MARK_ACTOR
 from karma_web import autoscore, demo
 from karma_web.db import DocumentPage, Operation, RegionSuggestion
 from karma_web.state import WRITE_LOCK
-from tests.test_web_api import H, client, ready_booklet, region, settings, signoff, step, ws  # noqa: F401
+from tests.test_web_api import (H, client, ready_booklet, region, settings, setup_exam, signoff, step,  # noqa: F401
+                                upload_booklet, ws)
 
 
 def _result():
@@ -150,3 +151,133 @@ def test_auto_mark_defers_or_checks_for_concurrent_edits(client, H, monkeypatch,
         assert w["marks"] == []
         assert w["referred"]["Q22"]
         assert w["result"]["questions"]["Q22"]["state"] == "referred"
+
+
+def _record_calls(monkeypatch, result):
+    calls = []
+    fake = FakeMarkingService({"Q22": result})
+
+    def mark(req):
+        calls.append(req.question_id)
+        return fake.mark(req)
+
+    monkeypatch.setattr(autoscore.marking_service, "mark", mark)
+    return calls
+
+
+def _auto_operations(client):
+    with client.app.state.sessions() as s:
+        return [o.args for o in s.scalars(select(Operation).where(Operation.kind == "ws_auto_mark")
+                                          .order_by(Operation.id))]
+
+
+def _referred(w, args):
+    return (w["marks"], bool(w["referred"].get("Q22")), args["route"], args["decisions"]) == ([], True, "teacher", [])
+
+
+def _blank_evidence(r):
+    return replace(r, steps=(r.steps[0], replace(r.steps[1], evidence=" ")))
+
+
+UNSUPPORTED = {
+    "below threshold": lambda r: replace(r, confidence=.94),
+    "at threshold": lambda r: replace(r, confidence=r.threshold),
+    "no threshold": lambda r: replace(r, threshold=None),
+    "zero threshold": lambda r: replace(r, threshold=0.0),
+    "blank evidence": _blank_evidence,
+    "blank model": lambda r: replace(r, model=" "),
+    "blank model version": lambda r: replace(r, model_version=""),
+    "blank reason": lambda r: replace(r, reason=" "),
+}
+
+
+def test_only_a_supported_result_above_its_threshold_is_accepted(client, H, monkeypatch):
+    e, _ = setup_exam(client, H)                    # one exam, one booklet per case: the fixtures are slow
+    assert _toggle(client, H, e, True).status_code == 200
+    cases = {**UNSUPPORTED, "just above threshold": lambda r: replace(r, confidence=.9501)}
+    wrong = []
+    for number, (name, change) in enumerate(cases.items(), 1):
+        bid = upload_booklet(client, H, e["id"], f"BK{number:04}")["id"]
+        assert client.post(f"/api/booklets/{bid}/pages/3/blank", headers=H["scanner"]).status_code == 200
+        assert client.post(f"/api/booklets/{bid}/release", headers=H["scanner"]).status_code == 200
+        assert client.post(f"/api/booklets/{bid}/start-marking", headers=H["teacher"]).status_code == 200
+        monkeypatch.setattr(autoscore, "marking_service", FakeMarkingService({"Q22": change(_result())}))
+        response = region(client, H, bid, "Q22", "A", page=2)
+        assert response.status_code == 200, response.text
+        w, args = response.json(), _auto_operations(client)[-1]
+        if name in UNSUPPORTED:
+            ok = _referred(w, args)
+        else:
+            ok = w["referred"] == {} and len(w["marks"]) == 2 and args["route"] == "auto"
+        if not ok:
+            wrong.append(name)
+    assert wrong == []
+
+
+@pytest.mark.parametrize("carry_forward", [False, True])
+def test_award_without_its_prerequisite(client, H, monkeypatch, carry_forward):
+    doc = demo.scheme_doc()
+    s2 = next(q for q in doc["questions"] if q["id"] == "Q22")["options"][0]["steps"][1]
+    assert s2["prerequisites"] == ["S1"]
+    s2["carry_forward"] = carry_forward
+    monkeypatch.setattr(demo, "scheme_doc", lambda: doc)
+    e, b = ready_booklet(client, H)
+    assert _toggle(client, H, e, True).status_code == 200
+    r = _result()
+    r = replace(r, marks=Fraction(1), steps=(replace(r.steps[0], awarded=Fraction(0)), r.steps[1]))
+    monkeypatch.setattr(autoscore, "marking_service", FakeMarkingService({"Q22": r}))
+    w = region(client, H, b["id"], "Q22", "A", page=2).json()
+    args, = _auto_operations(client)
+    if carry_forward:
+        assert w["referred"] == {}
+        assert args["decisions"] == [["S1", "no_award"], ["S2", "award"]]
+    else:
+        assert _referred(w, args)
+
+
+def test_question_the_teacher_started_marking_is_left_alone(client, H, monkeypatch):
+    e, b = ready_booklet(client, H)
+    bid = b["id"]
+    calls = _record_calls(monkeypatch, _result())
+    rid = region(client, H, bid, "Q22", "A", page=2).json()["regions"][0]["id"]
+    assert step(client, H, bid, "Q22", "A", "S1", "no_award").status_code == 200
+    # Only the new region stays active, so the answer is not ambiguous.
+    removed = client.post(f"/api/regions/{rid}/remove", headers=H["teacher"], json={"reason": "Redraw"})
+    assert removed.status_code == 200, removed.text
+    before = removed.json()["marks"]
+    assert [m["examiner"] for m in before] == ["teacher"]
+    assert _toggle(client, H, e, True).status_code == 200
+    response = region(client, H, bid, "Q22", "A", page=2)
+    assert response.status_code == 200, response.text
+    w = response.json()
+    assert calls == [] and _auto_operations(client) == []
+    assert w["marks"] == before and w["referred"] == {}
+
+
+@pytest.mark.parametrize("change", ["rescan", "withdraw"])
+def test_auto_mark_waits_for_a_complete_released_booklet(client, H, monkeypatch, change):
+    e, b = ready_booklet(client, H)
+    bid = b["id"]
+    assert _toggle(client, H, e, True).status_code == 200
+    calls = _record_calls(monkeypatch, _result())
+    # Before release marking has not started, so no region can be drawn at all.
+    unreleased = upload_booklet(client, H, e["id"], "BK0002")["id"]
+    early = client.post(f"/api/booklets/{unreleased}/regions", headers=H["teacher"], json={
+        "op_id": "early-region", "expected_revision": 0, "page_no": 2, "revision": 1,
+        "x": .05, "y": .05, "w": .9, "h": .4, "question_id": "Q22", "option_id": "A"})
+    assert early.status_code == 409, early.text
+    # Marking stays open after both changes to page 1; the answer is on page 2. A rescan takes the release back. A
+    # withdrawn page leaves the booklet released but incomplete.
+    if change == "rescan":
+        r = client.post(f"/api/booklets/{bid}/pages/1/rescan", data={"reason": "fresh scan"},
+                        files={"file": ("p1.pdf", demo.booklet_pdf("BK0001", pages=1, seed=7))}, headers=H["scanner"])
+    else:
+        r = client.post(f"/api/booklets/{bid}/pages/1/withdraw", json={"revision": 1, "reason": "wrong booklet"},
+                        headers=H["scanner"])
+    assert r.status_code == 200, r.text
+    assert r.json()["released"] is (change == "withdraw")
+    response = region(client, H, bid, "Q22", "A", page=2)
+    assert response.status_code == 200, response.text
+    w = response.json()
+    assert calls == [] and _auto_operations(client) == []
+    assert w["marks"] == [] and w["referred"] == {}
