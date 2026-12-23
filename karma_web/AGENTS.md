@@ -22,6 +22,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - The workspace presents evidence only for active automatic step decisions. Measured marking-service time is stored in the live audit, linked to this booklet's recorded auto-mark operations.
 - An enabled exam evaluates confirmed regions against the signed scheme and current oriented page. Revalidate the exam, evidence and workspace under the write lock after the service returns.
 - Auto-marking goes through `marking_queue.MarkingQueue` (one worker, in memory, follows `job_mode`). `get_db` puts it in `Session.info["marking"]`. `views._workspace` reads the queue before checking that its state is current, so an answer no longer listed always shows its result. `KARMA_AUTO_MARKER=real` also treats a page with `text_source` "none" as unread unless confirmed blank.
+- A region box fits only the page image it was drawn on (`processing.shown_sha`). `POST .../regions` returns 409, writing nothing, when the optional `view_sha` is not that image. The queue keeps the image with each item (in memory), and a question whose page has turned since is referred without calling the marker.
 
 - Interactive reads have three limits: 30 s waiting for a busy model, 120 s for the read, 300 s for a first load. Batch reads keep one deadline (`JOB_WAIT_S`); a batch model load waits `JOB_WAIT_S` for a busy model and has another `JOB_WAIT_S` to load.
 - `run_inference` runs each model's loads and reads on one long-lived daemon thread (a new thread per call leaks PyTorch threads and memory).

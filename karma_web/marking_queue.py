@@ -17,20 +17,21 @@ class MarkingQueue:
     def __init__(self, Sessions, settings) -> None:
         self.Sessions, self.settings, self.mode = Sessions, settings, settings.job_mode
         self._lock = threading.Lock()
-        self._pending: dict[int, tuple[int, str, int]] = {}  # region id -> (booklet pk, question, revision): waiting or running
+        # region id -> (booklet pk, question, revision, image the box was drawn on): waiting or running
+        self._pending: dict[int, tuple[int, str, int, str | None]] = {}
         self._todo: queue.SimpleQueue[int | None] = queue.SimpleQueue()
         self._thread: threading.Thread | None = None
         if self.mode == "thread":
             self._thread = threading.Thread(target=self._run, name="karma-marking", daemon=True)
             self._thread.start()
 
-    def submit(self, booklet_pk: int, question_id: str, region_id: int, revision: int) -> None:
+    def submit(self, booklet_pk: int, question_id: str, region_id: int, revision: int, view_sha: str | None = None) -> None:
         if self.mode not in ("thread", "inline"):
             return
         with self._lock:
             if region_id in self._pending:
                 return
-            self._pending[region_id] = (booklet_pk, question_id, revision)
+            self._pending[region_id] = (booklet_pk, question_id, revision, view_sha)
         if self.mode == "inline":
             self._mark(region_id)
         else:
@@ -39,7 +40,7 @@ class MarkingQueue:
     def waiting(self, booklet_pk: int) -> list[str]:
         """Question ids of this booklet that are waiting or being marked."""
         with self._lock:
-            return sorted({qid for pk, qid, _ in self._pending.values() if pk == booklet_pk})
+            return sorted({qid for pk, qid, *_ in self._pending.values() if pk == booklet_pk})
 
     def close(self) -> None:
         """Finish what is queued, then stop the worker."""
@@ -50,8 +51,8 @@ class MarkingQueue:
     def _mark(self, region_id: int) -> None:
         try:
             with self.Sessions() as s:                      # its own session, never the request's
-                booklet_pk, _, revision = self._pending[region_id]
-                autoscore.mark_confirmed_region(s, s.get(Booklet, booklet_pk), region_id, revision, self.settings)
+                booklet_pk, _, revision, view_sha = self._pending[region_id]
+                autoscore.mark_confirmed_region(s, s.get(Booklet, booklet_pk), region_id, revision, self.settings, view_sha)
         finally:
             with self._lock:
                 del self._pending[region_id]

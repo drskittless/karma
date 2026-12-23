@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { ReactNode } from "react";
@@ -372,4 +372,69 @@ it("discards a poll that started during an action and answered before its sugges
   await act(async () => finishAction(busy(["Q21"])));
   await act(async () => answerPoll(busy([])));        // older than the action's answer: ignored
   expect(screen.getByRole("status")).toHaveTextContent("Marking…");
+});
+
+it("sends the image it is showing with a drawn region, and ignores a drag while the next image loads", async () => {
+  const page = { page_no: 1, revision: 1, sha256: "a".repeat(64), view_sha: "b".repeat(64), blank_suspected: false,
+    reason: "", current: true, booklet_id: "BK0001" };
+  const w = workspace();
+  w.booklet.pages = [page];
+  const turned = { ...w, booklet: { ...w.booklet, pages: [{ ...page, view_sha: "c".repeat(64) }] } };
+  vi.spyOn(api, "workspace").mockResolvedValueOnce(w).mockResolvedValue(turned);
+  vi.spyOn(api, "suggestions").mockResolvedValue([]);
+  vi.spyOn(api, "health").mockResolvedValue({ ok: true, machine_reading: "off" });
+  vi.spyOn(api, "fileUrl").mockImplementation((sha) => sha === page.view_sha ? Promise.resolve("blob:first") : new Promise(() => {}));
+  const add = vi.spyOn(api, "addRegion").mockRejectedValue(new ApiError(409, "this page was turned since your screen loaded"));
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 100, height: 100 } as DOMRect);
+  Element.prototype.setPointerCapture = () => {};
+  renderRoute("teacher", "/booklets/7/marking", <MarkingPage />);
+  const image = await screen.findByRole("img", { name: "Page 1" });
+  const surface = image.parentElement!;
+  const drag = () => {
+    for (const [type, at] of [["pointerdown", 10], ["pointermove", 60], ["pointerup", 60]] as const)
+      fireEvent(surface, new MouseEvent(type, { bubbles: true, clientX: at, clientY: at }));
+  };
+  await userEvent.click(screen.getByRole("button", { name: "Mark region for Q21" }));
+  drag();
+  await waitFor(() => expect(add).toHaveBeenCalledWith(7, expect.objectContaining({ view_sha: page.view_sha })));
+  expect(await screen.findByText(/this page was turned .* reloaded the latest version/)).toBeInTheDocument();
+  expect(screen.queryByRole("img", { name: "Page 1" })).not.toBeInTheDocument();    // not the old scan under the new name
+  await userEvent.click(screen.getByRole("button", { name: "Mark region for Q21" }));
+  drag();
+  expect(add).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Loading the page image…")).toBeInTheDocument();
+  expect(screen.queryByText(/Drag on the page/)).not.toBeInTheDocument();
+});
+
+it("drops a drag when the page is turned before the pointer is released", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const page = { page_no: 1, revision: 1, sha256: "a".repeat(64), view_sha: "d".repeat(64), blank_suspected: false,
+    reason: "", current: true, booklet_id: "BK0001" };
+  const w = busy(["Q21"]);
+  w.booklet.pages = [page];
+  const turned = { ...w, booklet: { ...w.booklet, pages: [{ ...page, view_sha: "e".repeat(64) }] } };
+  vi.spyOn(api, "workspace").mockResolvedValueOnce(w).mockResolvedValue(turned);
+  vi.spyOn(api, "suggestions").mockResolvedValue([]);
+  vi.spyOn(api, "health").mockResolvedValue({ ok: true, machine_reading: "off" });
+  vi.spyOn(api, "fileUrl").mockImplementation(async (sha) => `blob:${sha[0]}`);
+  const add = vi.spyOn(api, "addRegion").mockResolvedValue(turned);
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 100, height: 100 } as DOMRect);
+  Element.prototype.setPointerCapture = () => {};
+  renderRoute("teacher", "/booklets/7/marking", <MarkingPage />);
+  const surface = (await screen.findByRole("img", { name: "Page 1" })).parentElement!;
+  const pointer = (type: string, at: number) =>
+    fireEvent(surface, new MouseEvent(type, { bubbles: true, clientX: at, clientY: at }));
+  await userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync }).click(screen.getByRole("button", { name: "Mark region for Q21" }));
+  pointer("pointerdown", 10);
+  pointer("pointermove", 60);
+  expect(surface.querySelector(".border-dashed")).toBeInTheDocument();
+  await tick();                                       // the poll brings the turned page, and its image loads
+  await waitFor(() => expect(screen.getByRole("img", { name: "Page 1" })).toHaveAttribute("src", "blob:e"));
+  expect(surface.querySelector(".border-dashed")).not.toBeInTheDocument();
+  pointer("pointerup", 60);
+  expect(add).not.toHaveBeenCalled();
+  pointer("pointerdown", 10);
+  pointer("pointermove", 60);
+  pointer("pointerup", 60);
+  expect(add).toHaveBeenCalledWith(7, expect.objectContaining({ view_sha: "e".repeat(64) }));
 });

@@ -65,6 +65,7 @@ class RegionIn(WsBase):
     h: float = Field(gt=0, le=1)
     question_id: str
     option_id: str
+    view_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")   # the image the screen showed
 
 
 class StepIn(WsBase):

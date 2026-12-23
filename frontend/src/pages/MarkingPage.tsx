@@ -149,7 +149,7 @@ export default function MarkingPage() {
 
   const drawn = (page: Page, b: DrawnBox) => {
     setDraw(false);
-    act(() => api.addRegion(id, { page_no: page.page_no, revision: page.revision, ...b, question_id: q.id, option_id: drawOption, expected_revision: ws.revisions[q.id] }));
+    act(() => api.addRegion(id, { page_no: page.page_no, revision: page.revision, view_sha: page.view_sha ?? page.sha256, ...b, question_id: q.id, option_id: drawOption, expected_revision: ws.revisions[q.id] }));
   };
   const signoff = async () => {
     if (!confirm("Finalise and submit this evaluation? The server recalculates the total from your decisions; the administrator then publishes it.")) return;

@@ -57,7 +57,7 @@ BUSY_REASON = "The answer reader was busy, so this answer was not marked automat
 UNAVAILABLE_REASON = "The answer reader is not available, so this answer was not marked automatically"
 
 
-def _auto_context(s, st, region, settings):
+def _auto_context(s, st, region, settings, drawn_view_sha=None):
     qid = region.question_id
     ws = st.ws
     if (not st.exam.auto_mark or st.exam.closed_by or region.removed_by or ws is None
@@ -92,7 +92,8 @@ def _auto_context(s, st, region, settings):
                 scheme_id=st.scheme_row.id, scheme_fingerprint=st.scheme.fingerprint,
                 signed_fingerprint=st.scheme_row.fingerprint, expected_revision=ws.revision(qid),
                 subject=subject, question_text=question.get("title", ""), set_id=st.exam.set_id, multiple=multiple,
-                unread=unread)
+                unread=unread, drawn_view_sha=drawn_view_sha,
+                turned=drawn_view_sha not in (None, processing.shown_sha(page, view)))
 
 
 def _review_result(s, scheme, ctx, timing, settings):
@@ -102,6 +103,8 @@ def _review_result(s, scheme, ctx, timing, settings):
         return None, [], "Answer spans multiple or ambiguous regions"
     if ctx["unread"]:
         return None, [], "A page has not been read yet, so the answer may continue there"
+    if ctx["turned"]:                              # the box no longer fits: never crop or mark it
+        return None, [], "The page was turned after the answer region was drawn: remove the region and draw it again"
     if len(scheme.question(ctx["question_id"]).options) != 1:
         return None, [], "OR question requires teacher review"
     if ctx["signed_fingerprint"] != ctx["scheme_fingerprint"]:
@@ -172,10 +175,11 @@ def _review_result(s, scheme, ctx, timing, settings):
     return result_data, [[a.step_id, "award" if a.awarded else "no_award"] for a in result.steps], result.reason
 
 
-def mark_confirmed_region(s, booklet, region_id, revision, settings):
+def mark_confirmed_region(s, booklet, region_id, revision, settings, view_sha=None):
     """Evaluate outside the write lock; apply the snapshot only if it is still current. If it changed but the answer
     can still be auto-marked, evaluate the new one. Any workspace operation on the question since the region was
-    confirmed (`revision`) drops the item, as does its removal."""
+    confirmed (`revision`) drops the item, as does its removal. `view_sha` is the page image the box was drawn on:
+    if the page shows another one, the question is referred."""
     if booklet is None:
         return
     pk = booklet.id
@@ -185,7 +189,7 @@ def mark_confirmed_region(s, booklet, region_id, revision, settings):
         if region is None or region.booklet_id != pk or (booklet := s.get(Booklet, pk)) is None:
             return
         st = load(s, booklet)
-        if (ctx := _auto_context(s, st, region, settings)) is None or ctx["expected_revision"] != revision:
+        if (ctx := _auto_context(s, st, region, settings, view_sha)) is None or ctx["expected_revision"] != revision:
             return
     for _ in range(MAX_PASSES):
         timing = {}
@@ -197,7 +201,7 @@ def mark_confirmed_region(s, booklet, region_id, revision, settings):
             if region is None or region.booklet_id != pk or (booklet := s.get(Booklet, pk)) is None:
                 return
             st = load(s, booklet)
-            if (latest := _auto_context(s, st, region, settings)) is None or latest["expected_revision"] != revision:
+            if (latest := _auto_context(s, st, region, settings, view_sha)) is None or latest["expected_revision"] != revision:
                 return
             if latest == ctx:
                 execute(s, booklet, "ws_auto_mark", {

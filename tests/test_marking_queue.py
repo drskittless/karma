@@ -4,14 +4,14 @@ from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from karma.contracts.fake import FakeMarkingService
 from karma.marking.workspace import AUTO_MARK_ACTOR
-from karma_web import autoscore, demo, reading
+from karma_web import autoscore, demo, processing, reading
 from karma_web.api import create_app
 from karma_web.config import Settings
-from karma_web.db import Booklet, DocumentPage, Exam, Operation
+from karma_web.db import AuditRow, Booklet, DocumentPage, Exam, Operation, Region
 from karma_web.marking_queue import MarkingQueue
 from karma_web.state import WRITE_LOCK
 from tests.test_auto_mark import _result, _toggle
@@ -403,3 +403,106 @@ def test_a_region_of_another_or_missing_booklet_is_not_marked(client, H, monkeyp
         autoscore.mark_confirmed_region(s, s.get(Booklet, other), rid, 0, settings)
         autoscore.mark_confirmed_region(s, None, rid, 0, settings)
     assert auto_ops(client) == []
+
+
+# A box is drawn on the image the screen shows. If the page is turned afterwards, the box no longer fits it.
+
+def shown(client, H, bid, page_no=2):
+    pages = client.get(f"/api/booklets/{bid}", headers=H["teacher"]).json()["pages"]
+    return next(p["view_sha"] for p in pages if p["page_no"] == page_no and p["current"])
+
+
+def turn(client, settings, degrees=180, page_no=2):
+    with client.app.state.sessions() as s:
+        row = s.scalar(select(DocumentPage).where(DocumentPage.page_no == page_no))
+        processing.rotate_view(s, settings, row, degrees, "synthetic")
+        s.commit()
+
+
+def unprocess(client, page_no=2):
+    """Take the page back to "not processed yet". Returns the step that processes it, turning it by `degrees`."""
+    with client.app.state.sessions() as s:
+        row = s.scalar(select(DocumentPage).where(DocumentPage.page_no == page_no))
+        saved = {c.key: getattr(row, c.key) for c in DocumentPage.__table__.columns}
+        s.delete(row)
+        s.commit()
+
+    def process(settings, degrees=0):
+        with client.app.state.sessions() as s:
+            s.add(DocumentPage(**saved))
+            s.commit()
+        if degrees:
+            turn(client, settings, degrees, page_no)
+
+    return process
+
+
+def assert_referred_as_turned(client, H, bid):
+    w = ws(client, H, bid)
+    assert w["marks"] == [] and "page was turned" in w["referred"]["Q22"]
+    [op] = auto_ops(client)
+    assert op.args["route"] == "teacher" and op.args["result"] is None and op.args["decisions"] == []
+
+
+@pytest.mark.parametrize("degrees", [180, 0])
+def test_a_page_processed_while_the_answer_waits(client, H, monkeypatch, use, settings, degrees):
+    marker = Marker()
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    gate = hold_items(monkeypatch)
+    _, bid = booklet(client, H)
+    process = unprocess(client)
+    q = use(job_mode="thread")
+    try:
+        draw(client, H, bid)
+        process(settings, degrees)
+    finally:
+        gate.set()
+    q.close()
+    if degrees:
+        assert marker.calls == []
+        assert_referred_as_turned(client, H, bid)
+    else:                                                           # same image as drawn on: marked normally
+        assert marker.calls == ["Q22"] and ws(client, H, bid)["marks"]
+
+
+def test_a_page_still_unread_keeps_that_reason(client, H, monkeypatch):
+    monkeypatch.setattr(autoscore, "marking_service", Marker())
+    _, bid = booklet(client, H)
+    unprocess(client)
+    assert "not been read" in draw(client, H, bid)["referred"]["Q22"]
+
+
+def test_a_page_turned_during_inference_is_referred_not_marked_again(client, H, monkeypatch, settings):
+    marker = Marker(hook=lambda: len(marker.calls) == 1 and turn(client, settings))   # turned once
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    _, bid = booklet(client, H)
+    draw(client, H, bid)
+    assert marker.calls == ["Q22"]
+    assert_referred_as_turned(client, H, bid)
+
+
+def written(client):
+    with client.app.state.sessions() as s:
+        return [s.scalar(select(func.count()).select_from(t)) for t in (Operation, Region, AuditRow)]
+
+
+def test_a_box_drawn_on_an_outdated_screen_writes_nothing(client, H, monkeypatch, settings):
+    marker = Marker()
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    _, bid = booklet(client, H)
+    seen = shown(client, H, bid)
+    turn(client, settings)
+    body = {"op_id": "stale-screen-1", "expected_revision": ws(client, H, bid)["revisions"]["Q22"], "page_no": 2,
+            "revision": 1, "x": 0.05, "y": 0.05, "w": 0.9, "h": 0.4, "question_id": "Q22", "option_id": "A"}
+
+    def post(**changes):
+        return client.post(f"/api/booklets/{bid}/regions", json={**body, **changes}, headers=H["teacher"])
+
+    before = written(client)
+    r = post(view_sha=seen)
+    assert r.status_code == 409 and "page was turned since your screen loaded" in r.json()["detail"]
+    assert written(client) == before and marker.calls == [] and ws(client, H, bid)["automation"]["marking"] == []
+    assert post(view_sha="not-a-sha").status_code == 422
+    assert post(view_sha=shown(client, H, bid)).status_code == 200 and marker.calls == ["Q22"]
+    after = written(client)
+    assert post(view_sha=seen).status_code == 200 and written(client) == after      # a used op_id: as before

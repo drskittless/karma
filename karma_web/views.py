@@ -188,7 +188,7 @@ def _booklet_state(s: Session, st: BookletState) -> dict:
 
     def view(p):
         v = views.get((p.page_no, p.revision))
-        return {"view_sha": v.view_sha if v else p.image_ref.removeprefix("file:"),
+        return {"view_sha": processing.shown_sha(p, v),
                 "rotation": v.rotation if v else 0, "rotation_basis": v.rotation_basis if v else "",
                 "text_source": v.text_source if v else None, "processed": v is not None,
                 "quality_flags": (v.quality or {}).get("flags", []) if v else []}

@@ -239,7 +239,7 @@ export const api = {
   startMarking: (id: number) => call<BookletState>("POST", `/booklets/${id}/start-marking`),
 
   workspace: (id: number) => call<Workspace>("GET", `/booklets/${id}/workspace`),
-  addRegion: (id: number, b: { page_no: number; revision: number; x: number; y: number; w: number; h: number; question_id: string; option_id: string; expected_revision: number }) =>
+  addRegion: (id: number, b: { page_no: number; revision: number; x: number; y: number; w: number; h: number; question_id: string; option_id: string; expected_revision: number; view_sha?: string }) =>
     call<Workspace>("POST", `/booklets/${id}/regions`, { ...b, op_id: opId() }),
   removeRegion: (rid: number, reason: string) => call<Workspace>("POST", `/regions/${rid}/remove`, { reason }),
   transcribe: (rid: number, text: string) => call<Workspace>("POST", `/regions/${rid}/transcription`, { text }),
