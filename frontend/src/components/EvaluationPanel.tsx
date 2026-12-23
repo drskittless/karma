@@ -32,7 +32,7 @@ export function StepRow({ step, tick, mark, invalidated, disabled, onDecide }: {
       </div>
       {mark && <p className="mt-1 text-xs text-slate-500">{DECISION_LABEL[mark.decision]} by {mark.examiner}{mark.reason ? ` — ${mark.reason}` : ""}</p>}
       {invalidated && !mark && <p className="mt-1 text-xs text-rose-700">Earlier decision was invalidated by a rescan — decide again on the new scan.</p>}
-      {holding && (
+      {holding && !disabled && (
         <div className="mt-2 flex gap-2">
           <input className={inputCls} placeholder="Why is this held? (e.g. digit obscured)" value={reason} onChange={(e) => setReason(e.target.value)} />
           <Button tone="secondary" disabled={reason.trim().length < 3} onClick={() => { onDecide("hold", reason); setHolding(false); setReason(""); }}>Hold</Button>
@@ -43,8 +43,22 @@ export function StepRow({ step, tick, mark, invalidated, disabled, onDecide }: {
   );
 }
 
-export function RegionCard({ region, onAct, canRead }: { region: Region; onAct: Act; canRead: boolean }) {
-  const [text, setText] = useState(region.transcription ?? "");
+// Unconfirmed transcription of a region, and the confirmed text it was typed over.
+export type Drafts = Map<number, { text: string; base: string }>;
+
+export function RegionCard({ region, onAct, canRead, drafts }: { region: Region; onAct: Act; canRead: boolean; drafts?: Drafts }) {
+  const confirmed = region.transcription ?? "";
+  const [text, setLocalText] = useState(() => {
+    const draft = drafts?.get(region.id);
+    if (draft?.text === confirmed) drafts?.delete(region.id);
+    return draft?.text ?? confirmed;
+  });
+  const [base, setBase] = useState(() => drafts?.get(region.id)?.base ?? confirmed);
+  const setText = (value: string) => {
+    if (value === confirmed) { drafts?.delete(region.id); setBase(confirmed); }
+    else drafts?.set(region.id, { text: value, base });
+    setLocalText(value);
+  };
   const [raw, setRaw] = useState<{ text: string; confidence: number | null; model: string; latex?: string } | null>(region.machine_reading);
   const [showLatex, setShowLatex] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -64,10 +78,19 @@ export function RegionCard({ region, onAct, canRead }: { region: Region; onAct: 
       <label className="block text-xs font-medium text-slate-600">What the student wrote (teacher-confirmed text — correct the recognised text here)</label>
       <textarea className={`${inputCls} mt-1 font-mono`} rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="Type exactly what is written. Do not correct the student's work." />
       <div className="mt-1 flex flex-wrap items-center gap-2">
-        <Button tone="secondary" disabled={text === (region.transcription ?? "")} onClick={() => onAct(() => api.transcribe(region.id, text))}>Confirm transcription</Button>
+        <Button tone="secondary" disabled={text === (region.transcription ?? "")} onClick={() => onAct(async () => {
+          const saved = await api.transcribe(region.id, text);
+          if (drafts?.get(region.id)?.text === text) drafts.delete(region.id);
+          return saved;
+        })}>Confirm transcription</Button>
         {canRead && <Button tone="ghost" disabled={busy || region.stale} onClick={read}>{busy ? "Reading…" : "Machine-read handwriting"}</Button>}
         {region.transcription !== null && <Chip className="bg-emerald-100 text-emerald-800">confirmed</Chip>}
       </div>
+      {base !== confirmed && (
+        <p role="status" className="mt-1 text-xs text-amber-800">
+          The confirmed text changed while you were typing. It is now “{confirmed}”. <button className="underline" onClick={() => setText(confirmed)}>Use the confirmed text</button>
+        </p>
+      )}
       {err && <p className="mt-1 text-xs text-rose-700">{err}</p>}
       {raw && (
         <div className="mt-2 rounded border border-amber-200 bg-amber-50 p-2 text-xs">
@@ -81,8 +104,8 @@ export function RegionCard({ region, onAct, canRead }: { region: Region; onAct: 
   );
 }
 
-export default function EvaluationPanel({ ws, question, canMark, canAdjudicate, canRead, canAi = false, onAct, onSignoff }: {
-  ws: Workspace; question: Question; canMark: boolean; canAdjudicate: boolean; canRead: boolean; canAi?: boolean; onAct: Act; onSignoff: () => void;
+export default function EvaluationPanel({ ws, question, canMark, canAdjudicate, canRead, canAi = false, onAct, onSignoff, drafts }: {
+  ws: Workspace; question: Question; canMark: boolean; canAdjudicate: boolean; canRead: boolean; canAi?: boolean; onAct: Act; onSignoff: () => void; drafts?: Drafts;
 }) {
   const id = ws.booklet.id;
   const q = question;
@@ -123,7 +146,7 @@ export default function EvaluationPanel({ ws, question, canMark, canAdjudicate, 
         <h4 className="mb-1 text-xs font-semibold uppercase text-slate-500">Marking criteria — option {option.id}</h4>
         <ul className="space-y-2">
           {option.steps.map((s) => (
-            <StepRow key={s.id} step={s} tick={ws.scheme.tick} mark={markOf(s.id)} invalidated={wasInvalidated(s.id)}
+            <StepRow key={`${id}-${q.id}-${option.id}-${s.id}`} step={s} tick={ws.scheme.tick} mark={markOf(s.id)} invalidated={wasInvalidated(s.id)}
               disabled={!canMark || !hasRegion || r.state === "referred"}
               onDecide={(d, reason) => onAct(() => api.decide(id, { question_id: q.id, option_id: option.id, step_id: s.id, decision: d, reason, expected_revision: rev }))} />
           ))}
@@ -133,7 +156,7 @@ export default function EvaluationPanel({ ws, question, canMark, canAdjudicate, 
       {regions.length > 0 && (
         <div className="space-y-2">
           <h4 className="text-xs font-semibold uppercase text-slate-500">Answer regions</h4>
-          {regions.map((x) => <RegionCard key={`${x.id}-${x.transcription ?? ""}`} region={x} onAct={onAct} canRead={canRead && canMark} />)}
+          {regions.map((x) => <RegionCard key={`${x.id}-${x.transcription ?? ""}`} region={x} onAct={onAct} canRead={canRead && canMark} drafts={drafts} />)}
         </div>
       )}
 

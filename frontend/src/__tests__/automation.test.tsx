@@ -3,7 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { ReactNode } from "react";
-import { api, type Exam, type Role, type Workspace } from "../lib/api";
+import { api, ApiError, type Exam, type Role, type Workspace } from "../lib/api";
 import { AuthProvider } from "../lib/auth";
 import ExamPage from "../pages/ExamPage";
 import MarkingPage from "../pages/MarkingPage";
@@ -202,4 +202,114 @@ it("shows only queued suggestions, evidence on a referred question and long comp
   expect(screen.queryByRole("button", { name: "3" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "2" })).toBeInTheDocument();
   expect(screen.getByText("AI decisions")).toBeInTheDocument();
+});
+
+it.each([false, true])("ignores the award shortcuts while a question is referred (filter %s)", async (filtered) => {
+  const base = workspace();
+  const snapshot = (state: "referred" | "pending") => workspace({
+    referred: state === "referred" ? { Q21: "Unreadable", Q22: "Unreadable" } : { Q22: "Unreadable" },
+    result: { ...base.result, questions: {
+      Q21: { ...base.result.questions.Q21, state },
+      Q22: { ...base.result.questions.Q22, state: "referred" },
+    } },
+  });
+  mockApi(snapshot("referred"));
+  vi.spyOn(api, "resolve").mockResolvedValue(snapshot("pending"));
+  const decide = vi.spyOn(api, "decide").mockResolvedValue(snapshot("pending"));
+  vi.spyOn(window, "prompt").mockReturnValue("Readable on review");
+  renderRoute("teacher", "/booklets/7/mark", <MarkingPage />);
+  const current = (name: string) => expect(screen.getByRole("button", { name })).toHaveAttribute("aria-current", "true");
+
+  const filter = await screen.findByRole("checkbox", { name: "Referred only (2)" });
+  if (filtered) await userEvent.click(filter);
+  await userEvent.keyboard("ax");
+  expect(decide).not.toHaveBeenCalled();
+  await userEvent.keyboard("n");
+  current("Q22");
+  await userEvent.keyboard("p");
+  current("Q21");
+
+  await userEvent.click(screen.getByRole("button", { name: "Resolve flag" }));
+  await screen.findByRole("checkbox", { name: "Referred only (1)" });
+  await userEvent.keyboard("a");
+  expect(decide).toHaveBeenLastCalledWith(7, expect.objectContaining({ question_id: "Q21", decision: "award" }));
+  await userEvent.keyboard("x");
+  expect(decide).toHaveBeenLastCalledWith(7, expect.objectContaining({ question_id: "Q21", decision: "no_award" }));
+  expect(decide).toHaveBeenCalledTimes(2);
+});
+
+const region = (transcription: string | null) => ({
+  id: 1, question_id: "Q21", option_id: "A", page_no: 1, revision: 1, box: [0, 0, 1, 1] as [number, number, number, number],
+  stale: false, removed: false, transcription, machine_reading: null,
+});
+const answer = () => screen.getByPlaceholderText(/Type exactly what is written/);
+const openQuestion = (name: string) => userEvent.click(screen.getByRole("button", { name }));
+const leaveAndReturn = async () => { await openQuestion("Q22"); await openQuestion("Q21"); };
+const confirmText = () => userEvent.click(screen.getByRole("button", { name: "Confirm transcription" }));
+
+async function openRegion(transcription: string | null = null) {
+  mockApi(workspace({ regions: [region(transcription)] }));
+  const transcribe = vi.spyOn(api, "transcribe");
+  renderRoute("teacher", "/booklets/7/mark", <MarkingPage />);
+  await screen.findByRole("button", { name: "Q21" });
+  return transcribe;
+}
+
+it("keeps unconfirmed text while the panel is away", async () => {
+  const transcribe = await openRegion();
+  await userEvent.type(answer(), "x = 2");
+
+  await userEvent.click(screen.getByRole("checkbox", { name: "Referred only (0)" }));
+  expect(screen.getByText("No questions are currently referred.")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Referred only (0)" }));
+  expect(answer()).toHaveValue("x = 2");
+
+  await leaveAndReturn();
+  expect(answer()).toHaveValue("x = 2");
+  expect(screen.queryByText(/confirmed text changed while you were typing/)).not.toBeInTheDocument();
+  expect(transcribe).not.toHaveBeenCalled();
+});
+
+it("drops the draft once confirmed, so later confirmed text is never hidden", async () => {
+  const transcribe = await openRegion("x = 1");
+  transcribe.mockResolvedValue(workspace({ regions: [region("x = 2")] }));
+  // A rejected flag reloads the workspace, standing in for a change made elsewhere.
+  vi.spyOn(api, "refer").mockRejectedValue(new ApiError(409, "Changed"));
+  vi.spyOn(window, "prompt").mockReturnValue("check this");
+  const reload = async (transcription: string) => {
+    vi.mocked(api.workspace).mockResolvedValue(workspace({ regions: [region(transcription)] }));
+    await userEvent.click(screen.getByRole("button", { name: "Flag question" }));
+    await screen.findByText(transcription, { selector: "textarea" });
+  };
+  await userEvent.clear(answer());
+  await userEvent.type(answer(), "x = 2");
+  await confirmText();
+  await leaveAndReturn();
+  expect(answer()).toHaveValue("x = 2");
+  expect(screen.getByRole("button", { name: "Confirm transcription" })).toBeDisabled();
+
+  // Typed away and back to the confirmed value.
+  await userEvent.type(answer(), "0{Backspace}");
+  await reload("x = 3");
+
+  // A draft that a later confirmation caught up with.
+  await userEvent.type(answer(), "4");
+  await reload("x = 34");
+  await reload("x = 5");
+});
+
+it("keeps the typed text when confirming fails and the page reloads", async () => {
+  const transcribe = await openRegion();
+  transcribe.mockRejectedValue(new ApiError(409, "Changed"));
+  vi.mocked(api.workspace).mockResolvedValue(workspace({ regions: [region("someone else")] }));
+  await userEvent.type(answer(), "x = 2");
+  await confirmText();
+  expect(await screen.findByText(/reloaded the latest version/)).toBeInTheDocument();
+  expect(answer()).toHaveValue("x = 2");
+  await leaveAndReturn();
+  expect(answer()).toHaveValue("x = 2");
+  expect(screen.getByText(/confirmed text changed while you were typing/)).toHaveTextContent("someone else");
+  await userEvent.click(screen.getByRole("button", { name: "Use the confirmed text" }));
+  expect(answer()).toHaveValue("someone else");
+  expect(screen.queryByText(/confirmed text changed while you were typing/)).not.toBeInTheDocument();
 });

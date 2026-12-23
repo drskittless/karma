@@ -131,3 +131,37 @@ describe("EvaluationPanel", () => {
     expect(decide).toHaveBeenCalledWith(7, expect.objectContaining({ step_id: "A1", decision: "award", expected_revision: 3 }));
   });
 });
+
+describe("hold reason", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("stays with its own question and survives a refresh of it", async () => {
+    const base = workspace();
+    const [q21, q22] = base.scheme.questions;
+    const scheme = { ...base.scheme, questions: [q21, q22, { ...q22, id: "Q23" }] };
+    const ws = () => workspace({
+      scheme, revisions: { Q21: 3, Q22: 0, Q23: 1 },
+      regions: [q22.id, "Q23"].map((question_id, i) => ({ id: i + 1, page_no: 1, revision: 1, box: [0, 0, 1, 0.5] as [number, number, number, number],
+        question_id, option_id: "A", removed: false, stale: false, transcription: null, machine_reading: null })),
+      result: { ...base.result, questions: { ...base.result.questions, Q23: { ...base.result.questions.Q22, question_id: "Q23" } } },
+    });
+    const panel = (questionIndex: number) => {
+      const w = ws();
+      return <EvaluationPanel ws={w} question={w.scheme.questions[questionIndex]} canMark canAdjudicate={false} canRead={false} onAct={vi.fn()} onSignoff={vi.fn()} />;
+    };
+    const reason = () => screen.queryByPlaceholderText(/Why is this held/);
+    const { rerender } = render(panel(1));
+    await userEvent.click(screen.getByRole("button", { name: "Hold" }));
+    await userEvent.type(reason()!, "digit obscured");
+    rerender(panel(1));
+    expect(reason()).toHaveValue("digit obscured");
+    const w = ws();
+    w.result.questions.Q22 = { ...w.result.questions.Q22, state: "referred" };
+    rerender(<EvaluationPanel ws={w} question={w.scheme.questions[1]} canMark canAdjudicate={false} canRead={false} onAct={vi.fn()} onSignoff={vi.fn()} />);
+    expect(reason()).not.toBeInTheDocument();          // nothing can be held while the question is referred
+    rerender(panel(1));
+    expect(reason()).toHaveValue("digit obscured");
+    rerender(panel(2));
+    expect(reason()).not.toBeInTheDocument();
+  });
+});

@@ -4,7 +4,7 @@ import { api, type Page, type Suggestion, type Workspace } from "../lib/api";
 import { DocumentPages, sourceLabel, useDocument } from "../components/Documents";
 import { can, useAuth } from "../lib/auth";
 import { marks, STATE_STYLE, stepMarks } from "../lib/format";
-import EvaluationPanel from "../components/EvaluationPanel";
+import EvaluationPanel, { type Drafts } from "../components/EvaluationPanel";
 import PageViewer, { type DrawnBox } from "../components/PageViewer";
 import { Button, ErrorBanner } from "../components/ui";
 
@@ -30,6 +30,7 @@ export default function MarkingPage() {
   const [held, setHeld] = useState<{ booklet: number; qid: string } | null>(null);
   const referralFilter = useRef<HTMLInputElement>(null);
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  const drafts = useRef<Drafts>(new Map()); // unconfirmed transcriptions by region id
 
   const load = useCallback(async () => {
     try {
@@ -99,6 +100,7 @@ export default function MarkingPage() {
   const pct = qs.length ? Math.round((done / qs.length) * 100) : 0;
   const nextStep = (d: "award" | "no_award") => {
     const r = ws.result.questions[q.id];
+    if (r.state === "referred") return;
     const opt = q.options.find((o) => o.id === (r.option_id ?? ws.attempted[q.id]?.[0] ?? q.options[0].id)) ?? q.options[0];
     const s = opt.steps.find((st) => !ws.marks.some((m) => m.question_id === q.id && m.option_id === opt.id && m.step_id === st.id));
     if (!s) return;
@@ -284,7 +286,7 @@ export default function MarkingPage() {
               </ul>
             </details>
           )}
-          <EvaluationPanel ws={ws} question={q} canMark={canMark} canAdjudicate={can(user, "adjudicate")} canRead={hwr} canAi={can(user, "initiate_ai")} onAct={act} onSignoff={signoff} />
+          <EvaluationPanel ws={ws} question={q} canMark={canMark} canAdjudicate={can(user, "adjudicate")} canRead={hwr} canAi={can(user, "initiate_ai")} onAct={act} onSignoff={signoff} drafts={drafts.current} />
         </section>
       </div>}
     </div>
