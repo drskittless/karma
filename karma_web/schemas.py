@@ -106,6 +106,7 @@ class SignoffIn(BaseModel):
 
 
 class ExamMetaIn(BaseModel):
+    auto_mark: bool | None = None
     title: str | None = Field(default=None, min_length=1, max_length=256)
     expected_pages: int | None = Field(default=None, ge=1, le=pdfs.MAX_PAGES)
     class_name: str | None = Field(default=None, max_length=64)

@@ -16,6 +16,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Invariants
 - Synthetic data and scratch databases only. Tests must not need private models unless explicitly gated.
+- `test_auto_mark.py` covers the Lane B exam opt-in and recorded workspace decisions with the fake marking service.
 
 ## Test
 - `uv run --frozen python -m pytest -q tests/test_acceptance.py` (narrow); full suite `uv run --frozen python -m pytest -q`.

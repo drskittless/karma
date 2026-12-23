@@ -18,6 +18,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - Marks are exact ticks/Fractions; OR choices are not silently maximized; op IDs are idempotent.
 - Preserve `review()`/`sign()` compatibility for legacy stored schemes. A stale expected revision fails instead of overwriting.
 - Auto-mark (B-4) stores the returned MarkResult in the op payload (Fractions as strings, without timings_ms); replay applies the recorded payload and never calls MarkingService.
+- Region changes invalidate automatic marks and refer the question. Teacher-entered decisions and existing referrals are preserved.
 
 ## Test
 - `uv run --frozen python -m pytest -q tests/test_acceptance.py tests/test_scheme_marks.py`

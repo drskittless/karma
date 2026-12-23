@@ -15,6 +15,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Invariants
 - Use permission dependencies and exam-scoped guards. Route/OpenAPI changes need reviewed golden updates.
+- Admins edit `auto_mark` through exam metadata. Confirmed drawn or accepted answer regions may trigger automatic marking. Machine draft suggestions remain teacher decisions.
 - Keep handler names stable. Preserve router inclusion order; mount the SPA catch-all last.
 - Results exports and sign-off receipts use `karma.export.format_marks` at the output boundary.
 

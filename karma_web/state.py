@@ -22,7 +22,7 @@ from karma.audit import AuditEntry, AuditLog
 from karma.capture.reconcile import BookletCapture
 from karma.domain import Manifest, PageRevision
 from karma.marking.scheme import Scheme
-from karma.marking.workspace import Decision, Workspace
+from karma.marking.workspace import AUTO_MARK_ACTOR, Decision, Workspace
 from karma_web import schemes_io
 from karma_web.db import AuditRow, Booklet, Exam, Operation, SchemeRow
 
@@ -102,6 +102,21 @@ class BookletState:
         if kind == "ws_attempt":
             return ws.record_attempt(a["op_id"], a["question_id"], a["option_id"], _evidence(a["evidence"]),
                                      actor, a["expected_revision"])
+        if kind == "ws_auto_mark":
+            op_id, qid, revision = a["op_id"], a["question_id"], a["expected_revision"]
+            if ws.acknowledged(op_id):
+                return ws.revision(qid)
+            if a["route"] == "teacher":
+                revision = ws.refer(op_id, qid, a["reason"], AUTO_MARK_ACTOR, revision)
+            else:
+                for index, (step_id, decision) in enumerate(a["decisions"]):
+                    step_op = f"{op_id}:{index}" if index else op_id
+                    revision = ws.record(step_op, qid, a["option_id"], step_id, Decision(decision),
+                                         _evidence(a["evidence"]), AUTO_MARK_ACTOR, revision, a["reason"])
+            self.audit.append(AUTO_MARK_ACTOR, "auto_mark_recorded", booklet_id=self.booklet.booklet_id, **a)
+            return revision
+        if kind == "ws_auto_invalidate":
+            return ws.invalidate_auto_marks(a["op_id"], a["question_id"], a["reason"], a["expected_revision"])
         if kind == "ws_step":
             return ws.record(a["op_id"], a["question_id"], a["option_id"], a["step_id"], Decision(a["decision"]),
                              _evidence(a["evidence"]), actor, a["expected_revision"], a.get("reason", ""))

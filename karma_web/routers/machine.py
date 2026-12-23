@@ -260,7 +260,7 @@ def machine_review(bid: int, u: Me, s: DB):
                        "confident_open": sum(1 for r in rows if not r.needs_teacher and r.status == "open"),
                        "decided": sum(1 for r in rows if r.status != "open")},
             "items": items,
-            "note": "Machine suggestions are drafts. Only the teacher's decisions become marks; "
+            "note": "Machine suggestions are drafts. One becomes a mark only when the teacher decides; "
                     "confidence is the reading model's own and is not yet calibrated against teacher marks."}
 
 

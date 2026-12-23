@@ -13,6 +13,8 @@ from karma.audit import AuditLog
 from karma.domain import PageRevision
 from karma.marking.scheme import Scheme
 
+AUTO_MARK_ACTOR = "system:auto-mark"
+
 
 class Decision(str, Enum):
     AWARD = "award"
@@ -151,6 +153,15 @@ class Workspace:
         return self._commit(op_id, qid, lead, "or_option_adjudicated", option_id=option_id, note=note)
 
     # ---- capture hook ---------------------------------------------------------------------
+    def invalidate_auto_marks(self, op_id: str, qid: str, reason: str, expected_revision: int) -> int:
+        if (done := self._begin(op_id, qid, expected_revision)) is not None:
+            return done
+        keys = [key for key, mark in self.marks.items() if key[0] == qid and mark.examiner == AUTO_MARK_ACTOR]
+        self.invalidated.extend(self.marks.pop(key) for key in keys)
+        self.referred.setdefault(qid, reason)
+        return self._commit(op_id, qid, AUTO_MARK_ACTOR, "auto_marks_invalidated", reason=reason,
+                            steps=[key[2] for key in keys])
+
     def invalidate_page(self, old: PageRevision, new: PageRevision) -> list[StepMark]:
         """Listener for BookletCapture.on_supersede: drop decisions resting on the replaced image."""
         hit = [k for k, m in self.marks.items() if old.key in m.evidence]

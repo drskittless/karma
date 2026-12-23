@@ -186,7 +186,8 @@ def test_fractional_report_exports_round_after_summing(client, H):
     assert r.status_code == 200, r.text
     report = r.json()
     assert (report["total"], report["max_total"], report["percentage"]) == ("1.33", "2.67", 50.0)
-    assert report["passed"] is True
+    assert (report["passed"], report["pass_marks"]) == (True, "1.33")
+    assert report["note"] == "The server recomputes marks under the signed scheme. A teacher signs off on the result."
     assert report["sections"] == [{"section": "B", "marks": "1.33", "max_marks": "2.67", "percentage": 50.0}]
     assert [q["marks"] for q in report["questions"]] == ["0.67", "0.67"]
     assert report["questions"][0]["steps"][0]["awarded"] == "0.33"

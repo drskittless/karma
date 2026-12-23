@@ -19,6 +19,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - Signed schemes require a stored fingerprint that matches the loaded scheme, including legacy review and sign records.
 - Settings, engine, session factory and jobs live on app state; tests build multiple apps per process. Exam deletion keeps a SQLite backup unless the admin opts out.
 - Auto-mark (B-4) stores the returned MarkResult in the op payload (Fractions as strings, without timings_ms); replay applies the recorded payload and never calls MarkingService.
+- An enabled exam evaluates confirmed regions against the signed scheme and current oriented page. Revalidate the exam, evidence and workspace under the write lock after the service returns.
 
 - Interactive reads have three limits: 30 s waiting for a busy model, 120 s for the read, 300 s for a first load. Batch reads keep one deadline (`JOB_WAIT_S`); a batch model load waits `JOB_WAIT_S` for a busy model and has another `JOB_WAIT_S` to load.
 - `run_inference` runs each model's loads and reads on one long-lived daemon thread (a new thread per call leaks PyTorch threads and memory).

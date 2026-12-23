@@ -8,6 +8,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Public API
 - `407a1f63ac24_persist_maths_attempts.py` adds the persisted maths retry counter (zero for existing pages) and the `maths_incomplete` flag (false).
+- `1419ea5596ec_exam_auto_mark.py` adds the exam opt-in, defaulting to false for existing exams.
 - Each revision's `upgrade` and `downgrade`.
 
 ## Depends on
