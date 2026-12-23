@@ -45,7 +45,10 @@ def test_opt_in_auto_mark_replay_override_and_rescan(client, H, monkeypatch):
         return fake.mark(req)
 
     monkeypatch.setattr(autoscore.marking_service, "mark", mark)
-    assert region(client, H, bid, "Q21", "A").json()["marks"] == []
+    monkeypatch.setattr(autoscore, "perf_counter_ns", iter((5_000_000, 8_000_000)).__next__)
+    inactive = region(client, H, bid, "Q21", "A").json()
+    assert inactive["marks"] == []
+    assert inactive["automation"] == {"questions": {}, "service_ms": None, "timed_runs": 0}
     assert calls == []
     assert _toggle(client, H, e, True).json()["auto_mark"] is True
     response = region(client, H, bid, "Q22", "A", page=2)
@@ -54,6 +57,14 @@ def test_opt_in_auto_mark_replay_override_and_rescan(client, H, monkeypatch):
     assert w["referred"] == {}, w["referred"]
     assert {m["examiner"] for m in w["marks"]} == {AUTO_MARK_ACTOR}
     assert w["result"]["questions"]["Q22"]["marks"] == "2"
+    assert w["automation"] == {
+        "questions": {"Q22": {"reason": "Both steps evidenced", "steps": [
+            {"step_id": "S1", "awarded": "1", "evidence": "Visible work"},
+            {"step_id": "S2", "awarded": "1", "evidence": "Visible work"},
+        ]}},
+        "service_ms": 3, "timed_runs": 1,
+    }
+    assert client.get(f"/api/booklets/{bid}/workspace", headers=H["scanner"]).status_code == 403
     assert calls == ["Q22"]
     with client.app.state.sessions() as s:
         args = s.scalar(select(Operation).where(Operation.kind == "ws_auto_mark")).args
@@ -62,16 +73,22 @@ def test_opt_in_auto_mark_replay_override_and_rescan(client, H, monkeypatch):
         assert args["result"]["threshold"] == .95
         assert args["result"]["model_version"] == "scripted-test"
         assert "timings_ms" not in args["result"] and "answer_image" not in args
+        assert "service_ms" not in args
     assert _toggle(client, H, e, False).json()["auto_mark"] is False
-    assert ws(client, H, bid)["marks"] == w["marks"]
+    replay = ws(client, H, bid)
+    assert replay["marks"] == w["marks"]
+    assert replay["automation"] == w["automation"]
     assert signoff(client, H, bid).status_code == 409
     overridden = step(client, H, bid, "Q22", "A", "S2", "no_award").json()
     assert next(m for m in overridden["marks"] if m["step_id"] == "S2")["examiner"] == "teacher"
+    assert [s["step_id"] for s in overridden["automation"]["questions"]["Q22"]["steps"]] == ["S1"]
     rescan = client.post(f"/api/booklets/{bid}/pages/2/rescan", data={"reason": "fresh scan"},
                          files={"file": ("p1.pdf", demo.booklet_pdf("BK0001", pages=1, seed=7))},
                          headers=H["scanner"])
     assert rescan.status_code == 200, rescan.text
-    assert ws(client, H, bid)["marks"] == []
+    rescanned = ws(client, H, bid)
+    assert rescanned["marks"] == []
+    assert rescanned["automation"] == {"questions": {}, "service_ms": 3, "timed_runs": 1}
     assert calls == ["Q22"]
 
 
@@ -281,3 +298,20 @@ def test_auto_mark_waits_for_a_complete_released_booklet(client, H, monkeypatch,
     w = response.json()
     assert calls == [] and _auto_operations(client) == []
     assert w["marks"] == [] and w["referred"] == {}
+
+
+def test_referred_question_keeps_evidence_for_active_ai_steps(client, H, monkeypatch):
+    e, b = ready_booklet(client, H)
+    bid = b["id"]
+    assert _toggle(client, H, e, True).status_code == 200
+    monkeypatch.setattr(autoscore, "marking_service", FakeMarkingService({"Q22": _result()}))
+    marked = region(client, H, bid, "Q22", "A", page=2).json()
+    referred = client.post(f"/api/booklets/{bid}/questions/Q22/refer", headers=H["teacher"], json={
+        "op_id": "refer-synthetic", "expected_revision": marked["revisions"]["Q22"], "reason": "Check again"})
+    assert referred.status_code == 200, referred.text
+    w = ws(client, H, bid)
+    assert w["result"]["questions"]["Q22"]["option_id"] is None
+    assert w["automation"]["questions"] == marked["automation"]["questions"]
+    overridden = step(client, H, bid, "Q22", "A", "S2", "no_award")
+    assert overridden.status_code == 200, overridden.text
+    assert [s["step_id"] for s in overridden.json()["automation"]["questions"]["Q22"]["steps"]] == ["S1"]

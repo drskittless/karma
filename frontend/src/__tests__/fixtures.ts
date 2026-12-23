@@ -22,6 +22,7 @@ export function workspace(over: Partial<Workspace> = {}): Workspace {
     scheme, scheme_id: 1, scheme_fingerprint: "f".repeat(64),
     revisions: { Q21: 3, Q22: 0 }, marks: [], invalidated: [], attempted: {}, referred: {}, adjudicated: {}, blank_confirmed: [],
     regions: [],
+    automation: { questions: {}, service_ms: null, timed_runs: 0 },
     result: {
       booklet_id: "BK0001", scheme_version: "v1", scheme_fingerprint: "f".repeat(64), tick: "1/2", total_ticks: 0, total: "0", max_total: "2",
       unresolved: ["Q21", "Q22"],

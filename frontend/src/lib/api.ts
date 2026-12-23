@@ -19,10 +19,11 @@ export interface Exam {
   scheme_pdf_sha: string | null; scheme_text_chars: number; schemes?: SchemeRow[]; booklets?: number;
   documents?: RefDocs | Record<string, never>; demo?: boolean; closed?: boolean; closed_by?: string | null; closed_reason?: string | null; closed_at?: string | null;
   class_name?: string; subject?: string; session_name?: string; exam_date?: string; duration_minutes?: number | null;
+  auto_mark?: boolean;
   max_marks?: string; pass_marks?: string; ai_suggestions?: boolean; review_threshold?: number; reader?: Reader; reader_kind?: "text" | "maths"; assigned?: { teacher: number; scanner: number }; ai_authorisation_ref?: string; ai_enabled_by?: string | null;
 }
 export type Reader = "" | "text" | "maths";            // "" = automatic from the subject
-export type ExamMeta = Partial<Pick<Exam, "title" | "expected_pages" | "class_name" | "subject" | "session_name" | "exam_date" | "duration_minutes" | "max_marks" | "pass_marks">>;
+export type ExamMeta = Partial<Pick<Exam, "title" | "expected_pages" | "class_name" | "subject" | "session_name" | "exam_date" | "duration_minutes" | "max_marks" | "pass_marks" | "auto_mark">>;
 export interface MachineItem {
   id: number; question_id: string; option_id: string; step_id: string; description: string; max_marks: string;
   suggestion: "award" | "no_award" | "none"; marks: string; confidence: number; needs_teacher: boolean; reason: string;
@@ -106,6 +107,10 @@ export interface Workspace {
   revisions: Record<string, number>; marks: Mark[]; invalidated: { question_id: string; step_id: string }[];
   attempted: Record<string, string[]>; referred: Record<string, string>; adjudicated: Record<string, string>; not_counted?: Record<string, string>;
   blank_confirmed: string[]; regions: Region[]; result: Result; machine_marks: string; reference_documents?: RefDocs;
+  automation: {
+    questions: Record<string, { reason: string; steps: { step_id: string; evidence: string; awarded: string }[] }>;
+    service_ms: number | null; timed_runs: number;
+  };
   remarks?: Record<string, { text: string; author: string; at: string | null }>; rescan_requests?: RescanRequest[];
 }
 export interface Report {

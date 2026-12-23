@@ -60,7 +60,7 @@ export default function ExamPage() {
       </div>
       <ErrorBanner error={error} onClose={() => setError(null)} />
       {info && <Notice>{info}</Notice>}
-      {can(user, "configure") && <ExamSettings exam={exam} run={run} />}
+      {can(user, "configure") && <ExamSettings key={exam.id} exam={exam} run={run} />}
       {!can(user, "configure") && <p className="text-sm text-slate-600">{[exam.class_name && `Class ${exam.class_name}`, exam.subject, exam.session_name, exam.exam_date, exam.duration_minutes && `${exam.duration_minutes} min`, exam.max_marks && `max ${exam.max_marks}`, exam.pass_marks && `pass ${exam.pass_marks}`].filter(Boolean).join(" · ")}{can(user, "configure") ? "" : " · official documents are read-only"}</p>}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -177,6 +177,7 @@ function ExamSettings({ exam, run }: { exam: Exam; run: (f: () => Promise<unknow
   const v = <K extends keyof ExamMeta>(k: K) => (m[k] ?? exam[k] ?? "") as string | number;
   const set = (k: keyof ExamMeta, val: string) => setM({ ...m, [k]: k === "duration_minutes" || k === "expected_pages" ? (val ? Number(val) : null) : val });
   const [ref, setRef] = useState("");
+  const [savingAutoMark, setSavingAutoMark] = useState(false);
   return (
     <details className="rounded-lg border border-slate-200 bg-white p-3" open={!exam.max_marks}>
       <summary className="cursor-pointer text-sm font-semibold text-slate-800">Exam details & AI setting</summary>
@@ -199,6 +200,22 @@ function ExamSettings({ exam, run }: { exam: Exam; run: (f: () => Promise<unknow
           </select>
         </Field>
         <span className="text-xs text-slate-500">Now reading answers as: <b>{exam.reader_kind === "maths" ? "Maths" : "Text"}</b>{exam.reader ? " (set by admin)" : " (from the subject)"}</span>
+      </div>
+      <div className="mt-4 rounded border border-indigo-200 bg-indigo-50 p-3 text-sm">
+        <label className="inline-flex items-center gap-2 font-semibold">
+          <input type="checkbox" checked={!!exam.auto_mark} disabled={exam.closed || savingAutoMark}
+            aria-describedby="auto-mark-help" onChange={async (event) => {
+              const enabled = event.currentTarget.checked;
+              setSavingAutoMark(true);
+              await run(() => api.editExam(exam.id, { auto_mark: enabled }), `Auto-marking switched ${enabled ? "on" : "off"}.`);
+              setSavingAutoMark(false);
+            }} />
+          Auto-mark confirmed answer regions
+        </label>
+        <p id="auto-mark-help" className="mt-1 text-xs text-indigo-900">
+          Eligible decisions can enter the marks directly. The current test service refers unscripted answers to the teacher.
+          Teachers can override automatic decisions and still sign off every booklet.
+        </p>
       </div>
       <div className="mt-4 rounded border border-violet-200 bg-violet-50 p-3 text-sm">
         <b>AI suggestions for this exam: {exam.ai_suggestions ? `ON (authorisation ${exam.ai_authorisation_ref}, by ${exam.ai_enabled_by})` : "OFF"}</b>

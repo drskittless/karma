@@ -17,6 +17,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Invariants
 - All fetches go through `api.ts`; tokens stay in sessionStorage.
+- `Workspace.automation` contains active automatic evidence and measured service time for recorded runs. Older or untimed runs have no duration.
 - Mark strings stay exact; never convert to float for logic. Update `PERMS` whenever backend permissions change.
 
 ## Test
