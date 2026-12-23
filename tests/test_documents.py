@@ -7,7 +7,7 @@ import csv
 import io
 import time
 from dataclasses import replace
-from threading import Event, Timer
+from threading import Event, Timer, current_thread
 
 import pytest
 
@@ -189,6 +189,7 @@ def test_maths_isolates_bad_crop_and_caps_retries(client, H, settings, monkeypat
         p1, p2, p3, p4 = s.query(DocumentPage).filter_by(document_id=pk).order_by(DocumentPage.page_no).all()
         assert len(p1.maths_lines) == len(p2.maths_lines) == 1
         assert p1.maths_attempts == p2.maths_attempts == 0
+        assert p1.maths_incomplete and not p2.maths_incomplete          # one of page 1's two lines was lost
         assert p3.maths_lines is None and p3.maths_attempts == 1 and p4.maths_lines == []
     assert stub.calls == [(0.2, 0.4), (0.2,), (0.4,), (0.6,), (0.1,)]
 
@@ -207,7 +208,7 @@ def test_maths_isolates_bad_crop_and_caps_retries(client, H, settings, monkeypat
     processing.process_document(sessions, settings, pk)
     with sessions() as s:
         page = s.query(DocumentPage).filter_by(document_id=pk, page_no=3).one()
-        assert len(page.maths_lines) == 1 and page.maths_attempts == 0
+        assert len(page.maths_lines) == 1 and page.maths_attempts == 0 and not page.maths_incomplete
 
 
 def test_inference_times_out_and_recovers_without_overlap():
@@ -278,8 +279,8 @@ def slow_reader(monkeypatch):
                 return [Reading("x", .9, (1, 1, 9, 9))]
 
         monkeypatch.setitem(RECOGNISERS, "slow", Slow)
-        for name in ("_models", "_errors", "_busy"):
-            monkeypatch.setattr(reading, name, {})
+        for name in ("_models", "_errors", "_busy", "_workers"):
+            monkeypatch.setattr(reading, name, {}, raising=False)
         monkeypatch.setattr(reading, "INFERENCE_TIMEOUT_S", wait)
         monkeypatch.setattr(reading, "READ_TIMEOUT_S", limit, raising=False)
         return lambda: reading.read_region(png.getvalue(), (0, 0, 1, 1), "slow")
@@ -405,9 +406,22 @@ def test_maths_attempts_and_interrupted_pages(client, H, settings, monkeypatch):
         for _ in range(processing.MATHS_MAX_ATTEMPTS):
             assert run() == (None, 0)
     no_model = late
-    assert run() == (None, 1)                                      # a timeout still counts
+    assert run() == (None, 0)                                      # a load that times out reads nothing: not counted
     no_model = None
     assert run() == (2, 0)
+
+    monkeypatch.setattr(processing, "JOB_WAIT_S", 4.0)             # waiting and loading each have this long
+    monkeypatch.setattr(processing, "_maths_model", lambda st: (time.sleep(2.5), load(st))[1])
+    holder = reading.inference("stub-crop")
+    holder.__enter__()
+    timer = Timer(2.5, holder.__exit__, (None, None, None))
+    timer.start()
+    try:
+        assert run(0) == (2, 0)
+    finally:
+        timer.join()
+    monkeypatch.setattr(processing, "_maths_model", load)
+    monkeypatch.setattr(processing, "JOB_WAIT_S", 600.0)
 
     last = processing.MATHS_MAX_ATTEMPTS - 1
     for error, used, after in ((busy, 0, (None, 0)), (late, 0, (None, 1)), (busy, last, (None, last)),
@@ -416,3 +430,97 @@ def test_maths_attempts_and_interrupted_pages(client, H, settings, monkeypatch):
         assert run(used) == after
         model.error = None
         assert run() == ((2, 0) if after[0] is None else after)
+
+
+def test_each_model_is_loaded_and_read_on_one_long_lived_thread(slow_reader, monkeypatch):
+    from karma_ml.hwr.recognizers import RECOGNISERS
+    read, seen = slow_reader(), []
+
+    class Recorded(RECOGNISERS["slow"]):
+        def __init__(self, threads=1):
+            seen.append(current_thread())
+
+        def read(self, img):
+            seen.append(current_thread())
+            return super().read(img)
+
+    monkeypatch.setitem(RECOGNISERS, "slow", Recorded)
+    for _ in range(3):
+        read()
+    other = reading.run_inference("other", current_thread)
+    assert len(seen) == 4 and len(set(seen)) == 1
+    assert seen[0].daemon and seen[0].is_alive() and other is not seen[0]
+
+
+def test_inference_worker_survives_errors_and_stuck_calls(monkeypatch):
+    for name in ("_busy", "_workers"):
+        monkeypatch.setattr(reading, name, {}, raising=False)
+    release = Event()
+    worker = reading.run_inference("w", current_thread)
+    with pytest.raises(ZeroDivisionError):
+        reading.run_inference("w", lambda: 1 / 0)
+    assert reading.run_inference("w", current_thread) is worker
+    try:
+        with pytest.raises(reading.ReadingTimedOut):
+            reading.run_inference("w", release.wait, 5, timeout=0.1)
+        with pytest.raises(reading.ReadingBusy):
+            reading.run_inference("w", pytest.fail, "overlapping model call", timeout=0.05)
+    finally:
+        release.set()
+    assert reading.run_inference("w", current_thread, timeout=2) is worker
+    with pytest.raises(reading.ReadingBusy):                       # a nested call cannot deadlock: its wait is bounded
+        reading.run_inference("w", lambda: reading.run_inference("w", str, timeout=0.05), timeout=2)
+
+
+def test_a_dead_inference_worker_is_replaced(monkeypatch):
+    from threading import Thread
+    dead = Thread(target=int)
+    dead.start()
+    dead.join()
+    monkeypatch.setattr(reading, "_busy", {})
+    monkeypatch.setattr(reading, "_workers", {"w": (dead, None)}, raising=False)
+    assert reading.run_inference("w", current_thread, timeout=2).is_alive()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_idle_worker_keeps_nothing_of_a_finished_call(fails):
+    import gc
+    import weakref
+
+    class Image:
+        pass
+
+    def use(img):
+        if fails:
+            raise ValueError("bad image")
+        return Image()
+
+    image = Image()
+    refs = [weakref.ref(image)]
+    gc.disable()                                                   # reference counting alone must free it
+    try:
+        try:
+            refs.append(weakref.ref(reading.run_inference("w-refs", use, image)))
+        except ValueError:
+            pass
+        del image
+        end = time.monotonic() + 2
+        while any(r() for r in refs) and time.monotonic() < end:
+            time.sleep(0.01)
+        assert not any(r() for r in refs)
+    finally:
+        gc.enable()
+
+
+def test_text_model_load_does_not_share_the_busy_wait(monkeypatch, settings):
+    monkeypatch.setattr(reading, "_busy", {})
+    monkeypatch.setattr(reading, "_model", lambda name: time.sleep(2.5) or "model")
+    monkeypatch.setattr(processing, "JOB_WAIT_S", 4.0)
+    holder = reading.inference("stub-load")
+    holder.__enter__()
+    timer = Timer(2.5, holder.__exit__, (None, None, None))
+    timer.start()
+    try:
+        assert processing._model(replace(settings, hwr_model="stub-load")) == ("model", "")
+    finally:
+        timer.join()

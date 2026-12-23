@@ -17,8 +17,10 @@ depends_on = None
 def upgrade() -> None:
     with op.batch_alter_table('document_pages', schema=None) as batch_op:
         batch_op.add_column(sa.Column('maths_attempts', sa.Integer(), server_default='0', nullable=False))
+        batch_op.add_column(sa.Column('maths_incomplete', sa.Boolean(), server_default=sa.text('0'), nullable=False))
 
 
 def downgrade() -> None:
     with op.batch_alter_table('document_pages', schema=None) as batch_op:
+        batch_op.drop_column('maths_incomplete')
         batch_op.drop_column('maths_attempts')

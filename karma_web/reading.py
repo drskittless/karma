@@ -3,20 +3,26 @@
 It is never a mark, never used by the shadow scorer until the examiner confirms it, and its accuracy on real
 handwriting is unmeasured (docs/product/reference/HANDWRITING_SAMPLES.md). If the model is unavailable, manual transcription
 keeps working.
+
+run_inference loads and reads on one long-lived daemon thread per model name: PyTorch keeps helper threads and memory
+for every calling thread, so a new thread per call grows the process without limit.
 """
 from __future__ import annotations
 
 import io
+import queue
 import threading
 import time
 from concurrent.futures import Future, wait
 from contextlib import ExitStack, contextmanager
+from functools import partial
 
 _lock = threading.Lock()                       # guards loading (_models, _errors); held for the whole load
 _models: dict[str, object] = {}
 _errors: dict[str, str] = {}                   # last load failure per model, for status reports
 _busy_lock = threading.Lock()
 _busy: dict[str, threading.Lock] = {}          # one inference at a time per model
+_workers: dict[str, tuple[threading.Thread, queue.SimpleQueue]] = {}     # guarded by _busy_lock
 
 INFERENCE_TIMEOUT_S = 30.0                     # wait for a busy model
 READ_TIMEOUT_S = 120.0                         # one interactive region read
@@ -60,6 +66,25 @@ def maths_model(settings=None):
     return _model(name)
 
 
+def _serve(jobs: queue.SimpleQueue) -> None:
+    while True:
+        job = jobs.get()
+        job()
+        job = None                                  # an idle worker keeps nothing of the last call
+
+
+def _submit(name: str, job) -> None:
+    """Queue a job on the model's worker thread, starting one if there is none or it has died."""
+    with _busy_lock:
+        thread, jobs = _workers.get(name, (None, None))
+        if thread is None or not thread.is_alive():
+            jobs = queue.SimpleQueue()
+            thread = threading.Thread(target=_serve, args=(jobs,), name="karma-inference", daemon=True)
+            thread.start()
+            _workers[name] = thread, jobs
+        jobs.put(job)
+
+
 @contextmanager
 def inference(name: str, timeout: float = INFERENCE_TIMEOUT_S):
     """Acquire the model lock for synchronous callers, with a bounded acquisition wait."""
@@ -81,28 +106,34 @@ def run_inference(name: str, fn, *args, timeout: float | None = None, wait_timeo
     reservation = ExitStack()
     result = Future()
 
-    def run():
+    def run(future):                              # a parameter and the clean-up below: no cycle keeps fn or args
+        nonlocal fn, args
         try:
             with reservation:
                 if time.monotonic() >= deadline:
                     raise ReadingTimedOut(f"reading model '{name}' timed out")
                 value = fn(*args)
         except BaseException as exc:
-            result.set_exception(exc)
+            future.set_exception(exc)
         else:
-            result.set_result(value)
+            future.set_result(value)
+        finally:
+            fn = args = future = None
     reservation.enter_context(inference(
         name, timeout=max(0, deadline - time.monotonic()) if wait_timeout is None else wait_timeout))
     if wait_timeout is not None:
         deadline = time.monotonic() + limit
     try:
-        threading.Thread(target=run, name="karma-inference", daemon=True).start()
+        _submit(name, partial(run, result))
     except BaseException:
         reservation.close()
         raise
     if not wait([result], max(0, deadline - time.monotonic())).done or time.monotonic() >= deadline:
         raise ReadingTimedOut(f"reading model '{name}' timed out")
-    return result.result()
+    try:
+        return result.result()
+    finally:
+        result = None                             # a raised error would otherwise keep its own future alive
 
 
 def _status(name: str) -> dict:

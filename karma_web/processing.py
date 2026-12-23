@@ -159,6 +159,9 @@ def answer_areas(pages: list, views: dict, qids: set[str]) -> list[dict]:
         ml = getattr(v, "maths_lines", None)                # None = maths reader not run on this page
         a["maths_lines"] = None if ml is None else [
             ln for ln in ml if a["y0"] <= ln["box"][1] + ln["box"][3] / 2 <= a["y1"]]
+        # a line was lost, or a maths read was tried and did not finish (no line lost and no attempt = never tried)
+        a["maths_incomplete"] = bool(getattr(v, "maths_incomplete", False)
+                                     or ml is None and getattr(v, "maths_attempts", 0))
     return out
 
 
@@ -251,7 +254,7 @@ def rotate_view(s: Session, settings, row: DocumentPage, degrees: int, actor: st
         return {90: [1 - y - h, x, h, w], 180: [1 - x - w, 1 - y - h, w, h], 270: [y, 1 - x - w, h, w]}[degrees]
     row.lines = [{**ln, "box": [round(v, 4) for v in tf(ln["box"])]} for ln in (row.lines or [])]
     row.maths_lines = None                       # read at the old angle: re-read on the next processing run
-    row.maths_attempts = 0
+    row.maths_attempts, row.maths_incomplete = 0, False
     row.markers = find_markers(row.lines, row.page_no)
     row.rotation, row.rotation_basis = total, f"manual by {actor}"
 
@@ -479,6 +482,7 @@ def _read_maths_crops(model, key, img, boxes, name):
                     failures.append({"box_px": box, "error": _maths_error(crop_ex)})
                     if isinstance(crop_ex, reading.ReadingUnavailable):
                         unavailable = crop_ex
+                        failures.append({"error": _maths_error(ex)})      # also why the whole page failed before
                         break
 
     h, w = img.shape[:2]
@@ -501,8 +505,9 @@ def _maths_error(ex: Exception) -> str:
 
 
 def _maths_pass(s: Session, settings, d: Document, keys: list[tuple[int, int]]) -> str:
-    """Persist each page attempt before inference and keep usable readings from a partial failure. A busy or missing
-    model gives the attempt back; a page cut short stays pending until its last attempt."""
+    """Persist each page attempt before inference and keep usable readings from a partial failure, marking the page
+    maths_incomplete. A busy or missing model, or a load that times out, gives the attempt back; a page cut short stays
+    pending until its last attempt."""
     from karma_ml.hwr.recognizers import _merge_lines, _union
     from karma_web import autoscore
     from karma_web.state import WRITE_LOCK, audited, load
@@ -536,7 +541,7 @@ def _maths_pass(s: Session, settings, d: Document, keys: list[tuple[int, int]]) 
                 continue
             boxes = content_boxes(row, None if sc is None else spans.get(page, []))
             if not boxes:
-                row.maths_lines, row.maths_attempts = [], 0
+                row.maths_lines, row.maths_attempts, row.maths_incomplete = [], 0, False
                 s.commit()
                 done += 1
                 continue
@@ -548,7 +553,8 @@ def _maths_pass(s: Session, settings, d: Document, keys: list[tuple[int, int]]) 
             s.commit()
         try:
             if model is None:
-                model, key = reading.run_inference(key, _maths_model, settings, timeout=JOB_WAIT_S)
+                model, key = reading.run_inference(key, _maths_model, settings, timeout=JOB_WAIT_S,
+                                                   wait_timeout=JOB_WAIT_S)
                 name = getattr(model, "name", key)
             img = _decode(storage.read(s, sha)[0])
             h, w = img.shape[:2]
@@ -568,12 +574,16 @@ def _maths_pass(s: Session, settings, d: Document, keys: list[tuple[int, int]]) 
                 err = failures[0]["error"]
                 log.append("system", "maths_reading_failed", doc_id=d.doc_id, booklet_id=b.booklet_id, model=name,
                            page_no=page[0], revision=page[1], attempt=attempt, error=err, failures=failures)
-            refund = unavailable is not None and not isinstance(unavailable, reading.ReadingTimedOut)
+            # only a read that timed out counts: with no model, nothing of this page was read
+            refund = unavailable is not None and (model is None or not isinstance(unavailable, reading.ReadingTimedOut))
             if refund:
                 row.maths_attempts -= 1
+                row.maths_incomplete = row.maths_incomplete or len(failures) > 1    # a line failed before the model did
             last = not refund and attempt >= MATHS_MAX_ATTEMPTS
             if not failures or out and (unavailable is None or last):
                 row.maths_lines, row.maths_attempts = out, 0
+                row.maths_incomplete = (bool(failures) or len(out) < len(merged)   # blank or 0.0: the reader gave up
+                                        or any(not x["latex"].strip() or x["confidence"] <= 0 for x in out))
                 done += 1
             d.message = f"maths reading: page {i} of {len(todo)}"
     with audited(s) as log:
@@ -604,7 +614,8 @@ def _model(settings):
     if not settings.hwr_model:
         return None, "machine reading is switched off"
     try:
-        return reading.run_inference(settings.hwr_model, reading._model, settings.hwr_model, timeout=JOB_WAIT_S), ""
+        return reading.run_inference(settings.hwr_model, reading._model, settings.hwr_model, timeout=JOB_WAIT_S,
+                                     wait_timeout=JOB_WAIT_S), ""
     except (reading.ReadingBusy, reading.ReadingTimedOut):
         raise                                                   # temporary: the caller must not store pages unread
     except reading.ReadingUnavailable as e:

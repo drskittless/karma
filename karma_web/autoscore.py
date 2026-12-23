@@ -11,8 +11,10 @@ For each step of the active scheme the machine proposes award / no award / none 
 
 Safeguards (CLAUDE.md): only "award" can ever be confident. A machine "no award" always goes to the teacher, because an
 OCR misreading must never take marks away silently. OR questions, steps without an auto-check value, answers not
-found, questions found twice and steps whose prerequisites are not confident all go to the teacher. Nothing here
-writes a mark: rows only become marks when a teacher decides (ordinary ws_step operations with the teacher's name).
+found, questions found twice and steps whose prerequisites are not confident all go to the teacher. So does every step
+of an answer whose maths reading is incomplete: a page it touches lost a line (a failed, blank or zero-confidence
+reading), a maths read of it was tried and did not finish, or only some of its pages were read. The PP-OCR fallback
+stays for answers no maths read was tried on. Nothing here writes a mark: rows only become marks when a teacher decides (ordinary ws_step operations with the teacher's name).
 The confidence is the OCR model's own line confidence; it has not yet been calibrated against teacher marks. A maths
 reader award is confident only when its mean token probability reaches max(exam threshold, KARMA_MATHS_MIN_CONF) and
 its lowest token probability reaches KARMA_MATHS_MIN_TOKEN (provisional values until T037 calibrates them).
@@ -51,6 +53,8 @@ def _locate(s: Session, booklet: Booklet, pages, qids: set[str]) -> dict[str, li
         starts = found.setdefault(a["question_id"], [])
         if a["continued"] and starts:
             starts[-1]["lines"] = starts[-1]["lines"] + a["lines"]
+            starts[-1]["maths_incomplete"] = (starts[-1]["maths_incomplete"] or a["maths_incomplete"]   # or one part
+                                              or (starts[-1]["maths_lines"] is None) != (a["maths_lines"] is None))
             if a.get("maths_lines") is not None:
                 starts[-1]["maths_lines"] = (starts[-1].get("maths_lines") or []) + a["maths_lines"]
             starts[-1].setdefault("continued_on", []).append(a["page_no"])
@@ -114,6 +118,8 @@ def score_booklet(s: Session, log, booklet: Booklet, capture_pages, row: SchemeR
                         confs = [ln["confidence"] for ln in area["lines"]]
                         sug, conf = "no_award", float(sum(confs) / len(confs))
                         reason = f"value {step.check_result} not found in the reading (could be a misreading)"
+                if area and area["maths_incomplete"]:     # the lost line may disagree with every line that was read
+                    sug, reason = "none", "a line on this page could not be read: the teacher reads the answer"
                 prereq_ok = all(pid in confident for pid in step.prerequisites)
                 needs = sug != "award" or conf < threshold or not prereq_ok
                 via_maths = version != MODEL_VERSION
