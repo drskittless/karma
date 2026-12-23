@@ -13,6 +13,7 @@ Agent: scribe
 - `docs/memory/STATUS.md` and assigned issues.
 
 ## Invariants
+- `2026-12-22-14.md` records issue #14.
 - Parth writes only in this login's folder. Each entry records done, next and gotchas.
 
 ## Do / Don't

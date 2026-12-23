@@ -7,6 +7,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - `18bdf75538f8_initial_schema.py`, `4395aaeaa186_per_sheet_page_count.py`, `5f02b72ed917_gate4_revocation.py`, `69b09e3945bb_machine_scores_and_review_threshold.py`, `a27e0fe7a251_exam_reader_and_maths_lines.py`, `b3c91d4e7a52_drop_gate4.py`, `cfcc7bf55069_exam_close.py`, `ef610e0089da_documents_and_processing.py`, `fe07b0398aa4_three_roles_assignments_results.py`
 
 ## Public API
+- `407a1f63ac24_persist_maths_attempts.py` adds the persisted maths retry counter (zero for existing pages) and the `maths_incomplete` flag (false).
 - Each revision's `upgrade` and `downgrade`.
 
 ## Depends on

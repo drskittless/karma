@@ -38,7 +38,8 @@ SQLAlchemy 2 models in `karma_web/db.py`; schema changes by Alembic (`karma_web/
 | `69b09e3945bb` | Machine scores table; per-exam review threshold |
 | `4395aaeaa186` | Per-sheet page count on booklets |
 | `a27e0fe7a251` | Exam reader route and maths line storage |
-| `b3c91d4e7a52` | Drop the legacy `gate4` table (current head) |
+| `b3c91d4e7a52` | Drop the legacy `gate4` table |
+| `407a1f63ac24` | `document_pages.maths_attempts` (maths retry counter) and `maths_incomplete` (a stored maths line is missing, blank or zero confidence; machine scores also go to the teacher when a tried read did not finish or an answer's pages were only partly read) (current head) |
 
 ## Migrating
 
