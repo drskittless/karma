@@ -1,6 +1,7 @@
 """End-to-end proposal of marks for one answer booklet (proof of concept - teacher reviews everything).
 
-  original PDF --render--> pages --region_detector--> evidence boxes --PP-OCRv5 + TrOCR--> readings
+  original PDF --render + mask examiner ink--> pages --region_detector--> answer regions
+     --evidence_detector (inside each region)--> evidence boxes --PP-OCRv5 + TrOCR--> readings
   marking scheme (expected answer per criterion) + readings --criterion_matcher--> P(match)
   criteria are aligned to evidence boxes in reading order (monotone DP), then:
      p >= thr_award -> propose full marks | anything else (no box, empty reading, unclear match) -> TEACHER_REVIEW
@@ -20,34 +21,21 @@ from pathlib import Path
 
 import joblib
 import numpy as np
-import torch
 
 from . import config as C
+from . import detect as D
 from .decide import AWARD, TEACHER_REVIEW, align, decide
 from .features import MiniLM, featurize
+from .preprocess import mask_examiner_ink
 from .readers import PPOCR, Detector, TrOCR
-from .train_detector import build_model
 
 
 def render(pdf, dpi=C.RENDER_DPI):
+    """Pages as displayed, as RGB arrays with examiner ink masked exactly as in training."""
     import pypdfium2 as pdfium
     doc = pdfium.PdfDocument(str(pdf))
-    return [np.asarray(doc[i].render(scale=dpi / 72).to_pil().convert("RGB")) for i in range(len(doc))]
-
-
-def load_detector(threads):
-    torch.set_num_threads(threads)
-    ck = torch.load(C.REGION_DETECTOR / "best.pt", map_location="cpu", weights_only=False)
-    m = build_model(coco=False); m.load_state_dict(ck["model"]); return m.eval()
-
-
-@torch.inference_mode()
-def detect(model, rgb, score_thr=0.4):
-    x = torch.from_numpy(rgb).permute(2, 0, 1).float() / 255
-    o = model([x])[0]
-    keep = o["scores"] >= score_thr
-    return [(C.DET_CLASSES[int(l)], [int(v) for v in b], float(s))
-            for b, l, s in zip(o["boxes"][keep], o["labels"][keep], o["scores"][keep])]
+    for i in range(len(doc)):
+        yield mask_examiner_ink(np.asarray(doc[i].render(scale=dpi / 72).to_pil().convert("RGB")))[0]
 
 
 def load_scheme(path):
@@ -59,7 +47,8 @@ def load_scheme(path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--booklet"); ap.add_argument("--pdf"); ap.add_argument("--scheme"); ap.add_argument("--out")
-    ap.add_argument("--threads", type=int, default=8); ap.add_argument("--det-thr", type=float, default=0.4)
+    ap.add_argument("--threads", type=int, default=8); ap.add_argument("--region-thr", type=float, default=0.5)
+    ap.add_argument("--evidence-thr", type=float, default=0.3)
     a = ap.parse_args()
     if a.booklet:
         d = Path(a.booklet)
@@ -69,16 +58,16 @@ def main():
     scheme = load_scheme(a.scheme)
     out = C.out_file(a.out or C.RUNS / f"predict_{Path(a.pdf).stem}.json")      # fail before the slow work if not allowed
     M = joblib.load(C.MATCHER / "matcher.joblib")
-    det_model = load_detector(a.threads); det = Detector(a.threads); pp = PPOCR(a.threads, det); tr = TrOCR("base", a.threads, det)
+    rm, em = D.load("regions", a.threads), D.load("evidence", a.threads); det = Detector(a.threads); pp = PPOCR(a.threads, det); tr = TrOCR("base", a.threads, det)
     boxes = []
     for pi, rgb in enumerate(render(a.pdf)):
-        ev = sorted([b for b in detect(det_model, rgb, a.det_thr) if b[0] == "evidence"], key=lambda b: (b[1][1], b[1][0]))
+        regions, ev = D.two_stage(rm, em, rgb, a.region_thr, a.evidence_thr)
         bgr = np.ascontiguousarray(rgb[..., ::-1])
-        for _, (x0, y0, x1, y1), s in ev:
+        for (x0, y0, x1, y1), s, ri in ev:
             crop = bgr[max(0, y0 - 6):y1 + 6, max(0, x0 - 6):x1 + 6]
             t, c = pp.read(crop)
-            boxes.append({"page": pi + 1, "xyxy": [x0, y0, x1, y1], "det_score": s, "ppocr": t, "ppocr_conf": c, "trocr": tr.read(crop)})
-        print(f"page {pi + 1}: {len(ev)} evidence boxes", flush=True)
+            boxes.append({"page": pi + 1, "xyxy": [x0, y0, x1, y1], "det_score": s, "region": ri, "ppocr": t, "ppocr_conf": c, "trocr": tr.read(crop)})
+        print(f"page {pi + 1}: {len(regions)} answer regions, {len(ev)} evidence boxes", flush=True)
     enc = MiniLM(a.threads)
     result = {"pdf": str(a.pdf), "scheme": str(a.scheme), "boxes": boxes, "criteria": [],
               "note": "PROPOSALS ONLY - every mark is for teacher confirmation"}

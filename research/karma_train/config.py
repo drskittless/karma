@@ -15,7 +15,12 @@ RENDER_DPI = 150
 # Whole exam sets are kept together (data README). Validation booklets never appear in training.
 VAL_STUDENTS = {"MAT-04", "ENG-02"}
 
-DET_CLASSES = ["__background__", "answer_region", "evidence"]   # green, orange
+# Booklets never used for training or evaluation. MAT-03 (2024 Basic 430-4-3) is recorded in
+# docs/product/reference/DECISIONS_D1-D41.md as local demo only, no training.
+EXCLUDE = {"MAT-03": "recorded as local demo only, no training (DECISIONS_D1-D41.md)"}
+
+DET_CLASSES = ["__background__", "answer_region", "evidence"]   # green, orange (labels in annotations.json)
+REGION_PAD = 12                                                  # px of context around an answer-region crop
 
 
 def _root():
@@ -43,7 +48,8 @@ _LAZY = {
     "MINILM": lambda: _root() / "weights" / "pretrained" / "all-MiniLM-L6-v2",
     "DET_COCO": lambda: (_root() / "weights" / "pretrained" / "fasterrcnn_mobilenet_v3_large_fpn_coco"
                          / "fasterrcnn_mobilenet_v3_large_fpn-fb6a3cc7.pth"),
-    "REGION_DETECTOR": lambda: _root() / "weights" / "trained" / "region_detector",
+    "REGION_DETECTOR": lambda: _root() / "weights" / "trained" / "region_detector",       # stage A: full pages
+    "EVIDENCE_DETECTOR": lambda: _root() / "weights" / "trained" / "evidence_detector",   # stage B: region crops
     "MATCHER": lambda: _root() / "weights" / "trained" / "criterion_matcher",
 }
 

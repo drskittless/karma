@@ -21,7 +21,7 @@ def main():
     det = Detector(a.threads)
     pp = PPOCR(a.threads, det)
     tr = TrOCR(a.trocr, a.threads, det) if a.trocr != "none" else None
-    ids = [r["id"] for b in A["booklets"] for p in b["pages"] for r in p["boxes"] if r["label"] == "evidence"]
+    ids = [r["id"] for b in A["booklets"] if b["student"] not in C.EXCLUDE for p in b["pages"] for r in p["boxes"] if r["label"] == "evidence"]
     t0 = time.time()
     for n, rid in enumerate(ids):
         if rid in done:

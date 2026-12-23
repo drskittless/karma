@@ -28,6 +28,8 @@ def build_rows(neg_per_pos, seed=0):
     R = json.loads(C.READINGS.read_text(encoding="utf-8"))
     rows = []
     for b in A["booklets"]:
+        if b["student"] in C.EXCLUDE:
+            continue
         crits = [c for c in b["criteria"] if c["attempt"] == "ATTEMPTED" and c["expected"] and c["maximum"]]
         for c in crits:
             reads = [R[e] for e in c["evidence_ids"] if e in R]

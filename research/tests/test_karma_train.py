@@ -1,5 +1,6 @@
-"""karma_train: alignment, mark decision (no automatic zero) and path rules. Fakes and synthetic numbers only:
-no models, no network, no real data."""
+"""karma_train: alignment, mark decision (no automatic zero), path rules, examiner-ink masking, page rotation,
+booklet exclusion and two-stage training items. Fakes and synthetic numbers only: no models, no network, no real
+data."""
 import importlib
 import sys
 from pathlib import Path
@@ -116,7 +117,7 @@ def test_every_path_resolves_under_karma_data_dir(cfg, tmp_path):
     root = (tmp_path / "data").resolve()
     for name in ("ROOT", "RAW_DATA", "WEIGHTS", "PRETRAINED", "TRAINED", "DATA", "PAGES", "CROPS", "ANNOTATIONS",
                  "READINGS", "RUNS", "PPOCR_DET", "PPOCR_REC", "TROCR_BASE", "TROCR_SMALL", "TEXTELLER", "MINILM",
-                 "DET_COCO", "REGION_DETECTOR", "MATCHER"):
+                 "DET_COCO", "REGION_DETECTOR", "EVIDENCE_DETECTOR", "MATCHER"):
         assert root in getattr(cfg, name).resolve().parents, name
     assert cfg.ANNOTATIONS.name == "annotations.json" and cfg.READINGS.name == "readings.json"
     assert not (tmp_path / "data").exists()                  # reading paths still creates nothing
@@ -157,3 +158,113 @@ def test_no_personal_drive_paths_in_karma_train():
         if f.suffix in (".py", ".md", ".txt"):
             text = f.read_text(encoding="utf-8")
             assert "D:\\" not in text and "KARMA_TRAIN_ROOT" not in text and "KARMA_TRAIN_RAW" not in text, f.name
+
+
+# ---- examiner ink is masked ---------------------------------------------------------------------------------
+def test_examiner_pink_and_red_are_painted_white_and_student_ink_is_kept():
+    from research.karma_train.preprocess import mask_examiner_ink
+    img = np.full((60, 100, 3), 255, np.uint8)
+    img[5:15, 5:25] = (230, 40, 90)        # pink examiner tick
+    img[5:15, 40:60] = (200, 20, 20)       # red examiner mark
+    img[30:40, 5:25] = (30, 40, 180)       # blue student ink
+    img[30:40, 40:60] = (20, 20, 20)       # black student ink
+    img[30:40, 75:95] = (90, 40, 170)      # violet student ink
+    out, frac = mask_examiner_ink(img)
+    assert (out[7:13, 7:23] == 255).all() and (out[7:13, 42:58] == 255).all()
+    for x0, x1 in ((5, 25), (40, 60), (75, 95)):
+        assert (out[32:38, x0 + 2:x1 - 2] == img[32:38, x0 + 2:x1 - 2]).all()
+    assert 0 < frac < 0.2
+    assert img[7, 7, 1] == 40                  # the input is not modified
+
+
+# ---- pages are rendered upright as reviewed ------------------------------------------------------------------
+def _page(rot, w=200, h=100):
+    pdfium = pytest.importorskip("pypdfium2")
+    doc = pdfium.PdfDocument.new()
+    p = doc.new_page(w, h)
+    p.set_rotation(rot)
+    return doc, p
+
+
+@pytest.mark.parametrize("orig_rot,review_rot", [(0, 0), (0, 90), (0, 270), (90, 0), (270, 90), (180, 0)])
+def test_render_upright_matches_the_review_page_as_displayed(orig_rot, review_rot):
+    from research.karma_train.build_dataset import render_upright
+    _d1, page = _page(orig_rot)
+    _d2, review = _page(review_rot)
+    rgb = render_upright(page, review, 1.0)
+    rw, rh = review.get_size()
+    assert rgb.shape[1] / rgb.shape[0] == pytest.approx(rw / rh, rel=0.02)
+
+
+def test_render_upright_refuses_a_page_whose_shape_differs():
+    from research.karma_train.build_dataset import render_upright
+    _d1, page = _page(0, 200, 100)
+    _d2, review = _page(0, 100, 200)          # same /Rotate, but the review page is portrait
+    with pytest.raises(ValueError, match="does not match the review page"):
+        render_upright(page, review, 1.0, "X-01 page 1")
+
+
+# ---- exclusion and two-stage items ---------------------------------------------------------------------------
+def _ann():
+    page = lambda boxes: {"file": "pages/x/p001.png", "w": 1000, "h": 800, "boxes": boxes}
+    reg = lambda i, xyxy: {"id": i, "label": "answer_region", "xyxy": xyxy, "parent": None}
+    ev = lambda i, xyxy, parent: {"id": i, "label": "evidence", "xyxy": xyxy, "parent": parent}
+    return {"booklets": [
+        {"student": "MAT-01", "split": "train", "pages": [page([
+            reg("g1", [100, 100, 500, 300]), ev("e1", [120, 150, 200, 190], "g1"),
+            reg("g2", [100, 400, 500, 600]),                                  # unlabelled region: no evidence
+        ])]},
+        {"student": "MAT-03", "split": "train", "pages": [page([
+            reg("g9", [0, 0, 900, 700]), ev("e9", [10, 10, 50, 50], "g9")])]},
+        {"student": "MAT-04", "split": "val", "pages": [page([reg("g5", [5, 5, 300, 300])])]},
+    ]}
+
+
+def test_mat03_is_excluded():
+    from research.karma_train import config as cfg
+    assert "MAT-03" in cfg.EXCLUDE
+
+
+def test_excluded_booklets_never_reach_training_items():
+    from research.karma_train.train_detector import task_items
+    for task in ("regions", "evidence"):
+        for split in ("train", "val"):
+            assert all(item[0] != "MAT-03" for item in task_items(_ann(), task, split))
+
+
+def test_region_items_are_full_pages_with_answer_regions_only():
+    from research.karma_train.train_detector import task_items
+    (item,) = task_items(_ann(), "regions", "train")
+    assert item[2] is None and [a[0] for a in item[3]] == [[100, 100, 500, 300], [100, 400, 500, 600]]
+
+
+def test_evidence_items_use_only_labelled_regions_and_crop_relative_boxes():
+    from research.karma_train.train_detector import task_items
+    (item,) = task_items(_ann(), "evidence", "train", pad=12)
+    assert item[2] == (88, 88, 512, 312)                     # g1 padded; unlabelled g2 is not used
+    assert item[3] == [([32, 62, 112, 102], 1)]
+    assert task_items(_ann(), "evidence", "val") == []       # a region without evidence is never background
+
+
+def test_region_crop_is_clipped_to_the_page():
+    torch = pytest.importorskip("torch")                      # detect imports the model code
+    from research.karma_train.detect import region_crop
+    assert region_crop([5, 5, 995, 795], 1000, 800, pad=12) == (0, 0, 1000, 800)
+    assert region_crop([100, 100, 200, 200], 1000, 800, pad=12) == (88, 88, 212, 212)
+
+
+def test_matcher_and_reader_skip_excluded_booklets():
+    src = Path(__file__).resolve().parents[1] / "karma_train"
+    for f in ("train_matcher.py", "extract_readings.py", "eval_two_stage.py", "build_dataset.py"):
+        assert "C.EXCLUDE" in (src / f).read_text(encoding="utf-8"), f
+
+
+def test_minilm_embeds_in_batches():
+    pytest.importorskip("rapidfuzz")                      # features imports it at module level
+    from research.karma_train.features import MiniLM
+    m = MiniLM.__new__(MiniLM)
+    sizes = []
+    m._embed = lambda texts: (sizes.append(len(texts)), np.ones((len(texts), 384), np.float32))[1]
+    out = m.embed([f"t{i}" for i in range(70)], batch=32)
+    assert out.shape == (70, 384) and sizes == [32, 32, 6]
+    assert m.embed([]).shape == (0, 384)
