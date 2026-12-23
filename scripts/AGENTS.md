@@ -6,7 +6,7 @@ Agent: see `.claude/agents/` for canonical roles.
 ## Owns
 - Checks: `check.ps1`, `check.sh`, `check_codeowners.py`, `check_context_files.py`, `check_forbidden_files.py`, `check_migrations.py`, `check_models.py`, `build_decision_index.py`
 - Helpers: `compare_answers.py` (marks a folder of answer photos and compares with the teacher), `demo_reconcile.py`, `extract_cbse.py`, `fetch_data.sh`, `seed_demo.py`, `set_simple_passwords.py`, `start_karma.ps1`
-- Lane A will add `groundtruth/` (new).
+- `groundtruth/`: ground-truth validation CLI (Lane A, own `AGENTS.md`).
 
 ## Public API
 - Command-line entry points only; `check.ps1`/`check.sh` run the full gate.
