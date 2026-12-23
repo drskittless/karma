@@ -127,6 +127,7 @@ def _exam(e: Exam) -> dict:
             "class_name": e.class_name, "subject": e.subject, "session_name": e.session_name,
             "exam_date": e.exam_date, "duration_minutes": e.duration_minutes, "max_marks": e.max_marks,
             "pass_marks": e.pass_marks, "ai_suggestions": e.ai_suggestions,
+            "auto_mark": e.auto_mark,
             "review_threshold": e.review_threshold, "reader": e.reader or "", "reader_kind": e.reader_kind(),
             "ai_authorisation_ref": e.ai_authorisation_ref, "ai_enabled_by": e.ai_enabled_by,
             "question_paper_sha": e.question_paper_sha, "scheme_pdf_sha": e.scheme_pdf_sha,
@@ -246,6 +247,7 @@ def _workspace(s: Session, st: BookletState) -> dict:
                              "decision": m.decision.value} for m in ws.invalidated],
             "attempted": ws.attempted, "referred": ws.referred, "adjudicated": ws.adjudicated, "not_counted": ws.not_counted, "blank_confirmed": sorted(ws.blank_confirmed),
             "regions": region_out, "result": _result(st),
+            "auto_mark": st.exam.auto_mark,
             "machine_marks": ("visible as suggestions only; they never change marks" if st.exam.ai_suggestions
                               else "AI suggestions are not enabled for this examination"),
             "remarks": _remarks(s, st.booklet.id),
@@ -307,8 +309,7 @@ def _report(s: Session, st: BookletState, ex: ExportRow) -> dict:
             "published_by": ex.published_by, "published_at": ex.published_at.isoformat() if ex.published_at else None,
             "pass_marks": format_marks(pass_marks) if pass_marks is not None else None,
             "passed": (total >= pass_marks) if pass_marks is not None else None,
-            "note": "Marks are the teacher's decisions under the signed scheme, recomputed by the server. "
-                    "No machine-generated mark is included."}
+            "note": "The server recomputes marks under the signed scheme. A teacher signs off on the result."}
 
 
 def _justify(m, stp: dict) -> str:

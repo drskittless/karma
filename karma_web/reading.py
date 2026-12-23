@@ -3,20 +3,30 @@
 It is never a mark, never used by the shadow scorer until the examiner confirms it, and its accuracy on real
 handwriting is unmeasured (docs/product/reference/HANDWRITING_SAMPLES.md). If the model is unavailable, manual transcription
 keeps working.
+
+run_inference loads and reads on one long-lived daemon thread per model name: PyTorch keeps helper threads and memory
+for every calling thread, so a new thread per call grows the process without limit.
 """
 from __future__ import annotations
 
 import io
+import queue
 import threading
-from contextlib import contextmanager
+import time
+from concurrent.futures import Future, wait
+from contextlib import ExitStack, contextmanager
+from functools import partial
 
 _lock = threading.Lock()                       # guards loading (_models, _errors); held for the whole load
 _models: dict[str, object] = {}
 _errors: dict[str, str] = {}                   # last load failure per model, for status reports
 _busy_lock = threading.Lock()
 _busy: dict[str, threading.Lock] = {}          # one inference at a time per model
+_workers: dict[str, tuple[threading.Thread, queue.SimpleQueue]] = {}     # guarded by _busy_lock
 
-INFERENCE_TIMEOUT_S = 30.0
+INFERENCE_TIMEOUT_S = 30.0                     # wait for a busy model
+READ_TIMEOUT_S = 120.0                         # one interactive region read
+LOAD_TIMEOUT_S = 300.0                         # first load of a model
 
 
 class ReadingUnavailable(RuntimeError):
@@ -25,6 +35,10 @@ class ReadingUnavailable(RuntimeError):
 
 class ReadingBusy(ReadingUnavailable):
     """The model is busy with another reading for longer than the timeout (the API answers 503)."""
+
+
+class ReadingTimedOut(ReadingUnavailable):
+    """The model did not finish by the caller's deadline."""
 
 
 def _model(name: str):
@@ -52,9 +66,28 @@ def maths_model(settings=None):
     return _model(name)
 
 
+def _serve(jobs: queue.SimpleQueue) -> None:
+    while True:
+        job = jobs.get()
+        job()
+        job = None                                  # an idle worker keeps nothing of the last call
+
+
+def _submit(name: str, job) -> None:
+    """Queue a job on the model's worker thread, starting one if there is none or it has died."""
+    with _busy_lock:
+        thread, jobs = _workers.get(name, (None, None))
+        if thread is None or not thread.is_alive():
+            jobs = queue.SimpleQueue()
+            thread = threading.Thread(target=_serve, args=(jobs,), name="karma-inference", daemon=True)
+            thread.start()
+            _workers[name] = thread, jobs
+        jobs.put(job)
+
+
 @contextmanager
 def inference(name: str, timeout: float = INFERENCE_TIMEOUT_S):
-    """Serialise inference per model: `with inference(name): model.read(...)`. ReadingBusy after `timeout` s."""
+    """Acquire the model lock for synchronous callers, with a bounded acquisition wait."""
     with _busy_lock:
         lock = _busy.setdefault(name, threading.Lock())
     if not lock.acquire(timeout=timeout):
@@ -63,6 +96,44 @@ def inference(name: str, timeout: float = INFERENCE_TIMEOUT_S):
         yield
     finally:
         lock.release()
+
+
+def run_inference(name: str, fn, *args, timeout: float | None = None, wait_timeout: float | None = None):
+    """Bound the caller's wait, keeping the model reserved until actual execution ends. With wait_timeout, waiting
+    for the reservation has its own limit and `timeout` starts once it is acquired."""
+    limit = INFERENCE_TIMEOUT_S if timeout is None else timeout
+    deadline = time.monotonic() + limit
+    reservation = ExitStack()
+    result = Future()
+
+    def run(future):                              # a parameter and the clean-up below: no cycle keeps fn or args
+        nonlocal fn, args
+        try:
+            with reservation:
+                if time.monotonic() >= deadline:
+                    raise ReadingTimedOut(f"reading model '{name}' timed out")
+                value = fn(*args)
+        except BaseException as exc:
+            future.set_exception(exc)
+        else:
+            future.set_result(value)
+        finally:
+            fn = args = future = None
+    reservation.enter_context(inference(
+        name, timeout=max(0, deadline - time.monotonic()) if wait_timeout is None else wait_timeout))
+    if wait_timeout is not None:
+        deadline = time.monotonic() + limit
+    try:
+        _submit(name, partial(run, result))
+    except BaseException:
+        reservation.close()
+        raise
+    if not wait([result], max(0, deadline - time.monotonic())).done or time.monotonic() >= deadline:
+        raise ReadingTimedOut(f"reading model '{name}' timed out")
+    try:
+        return result.result()
+    finally:
+        result = None                             # a raised error would otherwise keep its own future alive
 
 
 def _status(name: str) -> dict:
@@ -105,9 +176,11 @@ def read_region(png: bytes, box: tuple[float, float, float, float], model_name: 
     crop = img.crop((int(x * W), int(y * H), int((x + w) * W), int((y + h) * H)))
     if crop.width < 8 or crop.height < 8:
         raise ValueError("region too small to read")
-    m = _model(model_name)
-    with inference(model_name):
-        readings = m.read(np.asarray(crop)[:, :, ::-1].copy())
+    m = _models.get(model_name)
+    if m is None:                                  # a first load must not use up the read limit
+        m = run_inference(model_name, _model, model_name, wait_timeout=INFERENCE_TIMEOUT_S, timeout=LOAD_TIMEOUT_S)
+    readings = run_inference(model_name, m.read, np.asarray(crop)[:, :, ::-1].copy(),
+                             wait_timeout=INFERENCE_TIMEOUT_S, timeout=READ_TIMEOUT_S)
     conf = (sum(r.confidence for r in readings) / len(readings)) if readings else None
     if maths:
         from karma.scoring.latex import try_linear
