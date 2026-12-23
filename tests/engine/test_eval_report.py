@@ -1,5 +1,5 @@
 from eval.metrics import summarise
-from eval.report import MetricRow, NOT_READY, build_report, to_markdown
+from eval.report import MetricRow, NOT_READY, PackageRow, build_report, package_markdown, to_markdown
 import pytest
 
 
@@ -55,3 +55,19 @@ def test_status_is_validated():
     with pytest.raises(ValueError):
         MetricRow("x", 1.0, "great")
     assert summarise([], 0.5)["n"] == 0
+
+
+def test_package_table_counts_and_says_plainly_when_a_side_is_empty():
+    rows = [PackageRow("maths-1", "maths", "calibration", 3, 5, 2, {"no region for the answer": 1, "x|y": 2}, 4, (3, 4)),
+            PackageRow("sci-1", "theory", "calibration", 0, None, None, {}, 0)]
+    md = package_markdown(rows)
+    assert "| maths-1 | maths | calibration | 3 | 5 | 2 | 3 | 4 | 3 of 4 within K5 |" in md
+    assert "1 skipped: no region for the answer; 2 skipped: x/y" in md
+    assert "| sci-1 | theory | calibration | 0 | - | - | 0 | 0 | no marks_second.csv pairs | no calibration scripts: this side is empty, so there is no threshold and no result |" in md
+    assert to_markdown(build_report(None), rows).count("| Package |") == 1 and "| Package |" not in to_markdown(build_report(None))
+
+
+def test_blank_and_skipped_counts_and_cer_reason_are_reported():
+    got = by_name(build_report(summary(), n_blank=4, n_skipped=7, cer_reason="no reader"))
+    assert "4 blank answers and 7 skipped items not evaluated" in got["Refer rate"].note
+    assert got["CER (handwriting)"].note == "no reader" and got["CER (handwriting)"].status == "skipped"

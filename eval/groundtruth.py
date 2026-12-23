@@ -1,7 +1,8 @@
-"""Ground-truth loaders (GT-1 marks.csv + scheme.json, GT-2 discovery). Data lives in KARMA_DATA_DIR, never in git.
+"""Ground-truth loaders for the anonymous data packages of K26. Data lives in KARMA_DATA_DIR, never in git.
 
-Format: docs/team/PHASE2_SPLIT.md section 3. Calibration mode opens only calibration-split sets; final mode only test sets.
-GT-2 `questions.json` and the `regions.json` that maps answers to scan regions are undefined, so those loaders report that.
+Format: docs/team/PHASE2_SPLIT.md section 3 (`groundtruth/packages/<package>/`). Everything read here is untrusted:
+codes are checked against a strict pattern before they become a path, error messages carry row numbers and never
+student text, and calibration mode lists only the file names of the scripts that belong to the calibration split.
 """
 from __future__ import annotations
 
@@ -11,16 +12,16 @@ import re
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
-from typing import Mapping
 
-from .thresholds import SET_SPLITS, TEAM_SET, split_for, team_split
+from .thresholds import script_split
 from .tolerance import within
 
-COLUMNS = ("set_id", "question_id", "part", "max_marks", "marker", "mark", "step_marks_json", "page", "notes")
-# The main marker per paper (PHASE2_SPLIT.md section 3): marks.csv holds real marker names and "primary" means nothing.
-# Keys equal the set folder name and the marks.csv set_id, which are the keys of thresholds.SET_SPLITS.
-MAIN_MARKERS = {"cbse-30-2-1-W1": "Kshitij", "cbse-30-2-1-W2": "Parth", "cbse-30-2-1-W3": "Kshitij"}
+COLUMNS = ("script", "question_id", "part", "max_marks", "mark", "step_marks_json", "page", "notes")
+SUBJECTS = ("maths", "theory")                     # Class 10 Maths and Science; there is no English ground truth
+CODE = re.compile(r"[A-Za-z0-9_-]+")               # package and script codes
 _NUMBER = re.compile(r"\d+(\.\d+)?|\d+/\d+")
+_UNSAFE_NAME = re.compile(r"[\x00-\x1f/\\:*?\"<>|]")
+Key = tuple[str, str, str, str]                    # (package, script, question_id, part)
 
 
 class GroundTruthError(ValueError):
@@ -31,32 +32,54 @@ class GroundTruthError(ValueError):
         self.errors = errors
 
 
-class FormatUndefined(NotImplementedError):
-    """The file format is not yet defined by the integrator; nothing is guessed."""
+def check_code(kind: str, value: str) -> str:
+    """A package or script code: letters, digits, `-` and `_` only (so it can never be a path)."""
+    if not isinstance(value, str) or not CODE.fullmatch(value):
+        raise GroundTruthError([f"{kind} code must use letters, digits, '-' and '_' only"])
+    return value
+
+
+def _safe_name(kind: str, value: str) -> str:
+    """A question ID such as `Q36(ii)`: free text, but never able to leave its folder when used as a file name."""
+    if not isinstance(value, str) or not value or value in (".", "..") or value != value.strip() or _UNSAFE_NAME.search(value):
+        raise GroundTruthError([f"{kind} is empty or has characters that are not allowed in a file name"])
+    return value
 
 
 @dataclass(frozen=True)
 class GtItem:
-    set_id: str
+    package: str
+    script: str
     question_id: str
     part: str
     max_marks: Fraction
-    marker: str
-    mark: Fraction | None              # None: the marker left it blank (counted, never treated as 0)
+    mark: Fraction | None              # None: no agreed mark (skipped and counted, never treated as 0)
     step_marks: dict[str, Fraction] | None
     page: str
     notes: str
 
     @property
-    def key(self) -> tuple[str, str, str]:
-        return (self.set_id, self.question_id, self.part)
+    def key(self) -> Key:
+        return (self.package, self.script, self.question_id, self.part)
+
+    @property
+    def is_blank(self) -> bool:
+        """The student left it blank: mark 0 and notes starting `blank` (K26). Such answers have no region."""
+        return self.mark == 0 and self.notes.strip().lower().startswith("blank")
 
 
 @dataclass(frozen=True)
-class GtSet:
-    set_id: str
+class Region:
+    page: int                                       # from 1
+    box: tuple[float, float, float, float]          # x0, y0, x1, y1 as fractions of the page, from the top left
+
+
+@dataclass(frozen=True)
+class GtPackage:
+    code: str
     path: Path
-    writers: tuple[str, ...] | None = None    # team set only: the writers belonging to the requested mode
+    subject: str
+    scripts: tuple[str, ...] = ()                   # script codes of the requested split only (from file names)
 
 
 def _fraction(text: str) -> Fraction:
@@ -75,11 +98,16 @@ def _step_marks(text: str) -> dict[str, Fraction] | None:
     return {str(k): _fraction(str(v)) for k, v in data.items()}
 
 
-def load_marks_csv(path: str | Path) -> list[GtItem]:
-    """Parse marks.csv strictly. Raises GroundTruthError listing every bad row."""
+def load_marks_csv(path: str | Path, package: str, split: str | None = None) -> list[GtItem]:
+    """Parse a marks.csv (or marks_second.csv) strictly. Raises GroundTruthError listing every bad row.
+
+    With `split` ("calibration" or "test"), rows of scripts on the other side are skipped unparsed, so a calibration
+    run never reads a test mark.
+    """
+    check_code("package", package)
     errors: list[str] = []
     items: list[GtItem] = []
-    seen: set[tuple] = set()
+    seen: set[Key] = set()
     with Path(path).open(encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
         missing = [c for c in COLUMNS if c not in (reader.fieldnames or [])]
@@ -89,21 +117,25 @@ def load_marks_csv(path: str | Path) -> list[GtItem]:
             try:
                 if None in row or any(v is None for v in row.values()):
                     raise ValueError("wrong number of fields")
-                for name in ("set_id", "question_id", "marker"):
-                    if not row[name].strip():
-                        raise ValueError(f"{name} is empty")
+                script = row["script"].strip()
+                if not CODE.fullmatch(script):
+                    raise ValueError("script code must use letters, digits, '-' and '_' only")
+                if split is not None and script_split(package, script) != split:
+                    continue
+                question_id = row["question_id"].strip()
+                if not question_id:
+                    raise ValueError("question_id is empty")
                 max_marks = _fraction(row["max_marks"])
                 mark = _fraction(row["mark"]) if row["mark"].strip() else None
                 if max_marks <= 0:
                     raise ValueError("max_marks must be positive")
                 if mark is not None and mark > max_marks:
                     raise ValueError("mark exceeds max_marks")
-                item = GtItem(row["set_id"].strip(), row["question_id"].strip(), row["part"].strip(), max_marks,
-                              row["marker"].strip(), mark, _step_marks(row["step_marks_json"]),
-                              row["page"].strip(), row["notes"])
-                if item.key + (item.marker,) in seen:
-                    raise ValueError("duplicate (set, question, part, marker)")
-                seen.add(item.key + (item.marker,))
+                item = GtItem(package, script, question_id, row["part"].strip(), max_marks, mark,
+                              _step_marks(row["step_marks_json"]), row["page"].strip(), row["notes"])
+                if item.key in seen:
+                    raise ValueError("duplicate (script, question, part)")
+                seen.add(item.key)
                 items.append(item)
             except (ValueError, ZeroDivisionError) as exc:      # json.JSONDecodeError is a ValueError
                 errors.append(f"row {row_no}: {exc}")
@@ -112,116 +144,165 @@ def load_marks_csv(path: str | Path) -> list[GtItem]:
     return items
 
 
-def blank_count(items: list[GtItem]) -> int:
-    return sum(i.mark is None for i in items)
+def counts(items: list[GtItem]) -> dict[str, int]:
+    """How many rows have a mark to compare with, are blank answers, or have no agreed mark (skipped)."""
+    return {"rows": len(items), "blank": sum(i.is_blank for i in items),
+            "marked": sum(i.mark is not None and not i.is_blank for i in items),
+            "no_mark": sum(i.mark is None for i in items)}
 
 
-def _set_name(set_id: str) -> str:
-    """Team rows are written `team:<writer>`; they all belong to the one team set."""
-    return TEAM_SET if set_id == TEAM_SET or set_id.startswith(TEAM_SET + ":") else set_id
+def human_agreement(marks: list[GtItem], second: list[GtItem]) -> tuple[int, int] | None:
+    """(pairs within K5, pairs compared): marks.csv against marks_second.csv by key.
 
-
-def select_main_marks(items: list[GtItem], main_markers: Mapping[str, str] | None = None) -> tuple[list[GtItem], list[str]]:
-    """The main marker's row per (set, question, part), plus notes on what was skipped.
-
-    The main marker per set comes from MAIN_MARKERS, overridden or extended by `main_markers` (e.g. {"team": "..."}).
-    The match is exact and case-sensitive on the stripped name; sorted order is never used. An item is skipped (never
-    replaced by another marker's mark) when the main marker's mark is empty or the main marker has no row for it. A set
-    with no main marker named yields nothing and a note. A set with a main marker but no rows by it at all raises
-    GroundTruthError listing the markers present (a likely typo or wrong case).
+    Only pairs where both marks are non-empty and both rows have the same maximum count. None if there are no pairs.
     """
-    named = {**MAIN_MARKERS, **(main_markers or {})}
-    by_set: dict[str, list[GtItem]] = {}
-    for item in items:
-        by_set.setdefault(_set_name(item.set_id), []).append(item)
-    chosen: list[GtItem] = []
-    notes: list[str] = []
-    for name in sorted(by_set):
-        rows = by_set[name]
-        keys = {i.key for i in rows}
-        marker = (named.get(name) or "").strip()
-        if not marker:
-            notes.append(f"no main marker named for set {name}: {len(keys)} items skipped")
-            continue
-        if not any(i.marker == marker for i in rows):
-            raise GroundTruthError([f"set {name}: no rows by main marker {marker!r} (markers present: "
-                                    f"{', '.join(sorted({i.marker for i in rows}))})"])
-        mains = {i.key: i for i in rows if i.marker == marker}
-        empty = sum(m.mark is None for m in mains.values())
-        absent = len(keys) - len(mains)
-        chosen += [m for m in mains.values() if m.mark is not None]
-        if empty:
-            notes.append(f"set {name}: {empty} items skipped, main marker {marker}'s mark empty")
-        if absent:
-            notes.append(f"set {name}: {absent} items skipped, no row by main marker {marker}")
-    return sorted(chosen, key=lambda i: i.key), notes
-
-
-def primary_marks(items: list[GtItem], main_markers: Mapping[str, str] | None = None) -> list[GtItem]:
-    """The main marker's non-empty mark per (set, question, part); see `select_main_marks` for the rule and the notes."""
-    return select_main_marks(items, main_markers)[0]
-
-
-def human_agreement(items: list[GtItem], main_markers: Mapping[str, str] | None = None) -> tuple[int, int] | None:
-    """(pairs agreeing within K5, double-marked pairs): the main marker against the second marker; None if no pairs.
-
-    Only items where both marks are non-empty count. With several other markers the first in sorted name order is used.
-    """
+    other = {i.key: i for i in second}
     agree = n = 0
-    for ref in primary_marks(items, main_markers):
-        others = sorted((i for i in items if i.key == ref.key and i.mark is not None and i.marker != ref.marker),
-                        key=lambda i: i.marker)
-        if others:
-            n += 1
-            agree += within(others[0].mark, ref.mark, ref.max_marks)
+    for ref in marks:
+        peer = other.get(ref.key)
+        if ref.mark is None or peer is None or peer.mark is None or peer.max_marks != ref.max_marks:
+            continue
+        n += 1
+        agree += within(peer.mark, ref.mark, ref.max_marks)
     return (agree, n) if n else None
 
 
 def load_scheme(path: str | Path):
-    """Parse scheme.json with the app's own reader (`karma_web.schemes_io.to_core`; it imports only karma.marking)."""
+    """Parse scheme.json with the app's own reader (`karma_web.schemes_io.to_core`); it comes back a draft."""
+    return load_scheme_doc(path)[0]
+
+
+def load_scheme_doc(path: str | Path):
+    """(draft Scheme, the raw scheme document). The document keeps display text such as each question's `title`."""
     from karma_web.schemes_io import to_core
-    return to_core(json.loads(Path(path).read_text(encoding="utf-8")), "groundtruth")
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    return to_core(doc, "groundtruth"), doc
 
 
-def load_team_questions(path: str | Path):
-    raise FormatUndefined("GT-2 team/questions.json format is undefined")
+def load_package(path: str | Path) -> GtPackage:
+    """Read package.json. The folder name is the package code; the subject must be maths or theory."""
+    root = Path(path)
+    check_code("package", root.name)
+    try:
+        meta = json.loads((root / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise GroundTruthError([f"package.json unreadable: {type(exc).__name__}"]) from None
+    subject = meta.get("subject") if isinstance(meta, dict) else None
+    if subject not in SUBJECTS:
+        raise GroundTruthError([f"package.json subject must be one of {', '.join(SUBJECTS)}"
+                                " (there is no English ground truth)"])
+    return GtPackage(root.name, root, subject)
 
 
-def load_regions(path: str | Path):
-    raise FormatUndefined("regions.json format is undefined")
+def _region(where: str, entry) -> tuple[Region | None, str]:
+    if not isinstance(entry, dict) or set(entry) != {"page", "box"}:
+        return None, f"{where}: a region is an object with exactly 'page' and 'box'"
+    page, box = entry["page"], entry["box"]
+    if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+        return None, f"{where}: page must be an integer from 1"
+    if (not isinstance(box, list) or len(box) != 4
+            or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1 for v in box)):
+        return None, f"{where}: box must be four numbers from 0 to 1"
+    x0, y0, x1, y1 = (float(v) for v in box)
+    if not (x0 < x1 and y0 < y1):
+        return None, f"{where}: box needs x0 < x1 and y0 < y1"
+    return Region(page, (x0, y0, x1, y1)), ""
 
 
-def _team_writers(root: Path) -> list[str]:
-    """Writer ids from file names under team/answers/<qid>/<writer>.png. Lists names only; opens no file."""
-    answers = root / "answers"
-    return sorted({f.stem for q in answers.iterdir() if q.is_dir() for f in q.iterdir() if f.suffix == ".png"}) \
-        if answers.is_dir() else []
+def load_regions(path: str | Path, scripts: set[str] | None = None) -> dict[str, dict[str, list[Region]]]:
+    """regions.json -> {script: {question_id: [Region, ...]}} (boxes in reading order). Validated strictly.
+
+    With `scripts`, only those scripts are validated and returned, so calibration never inspects a test script.
+    """
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except ValueError:
+        raise GroundTruthError(["regions.json is not valid JSON"]) from None
+    if not isinstance(data, dict):
+        raise GroundTruthError(["regions.json must be an object keyed by script"])
+    errors: list[str] = []
+    out: dict[str, dict[str, list[Region]]] = {}
+    for script, per_question in data.items():
+        if not isinstance(script, str) or not CODE.fullmatch(script):
+            errors.append("a script code in regions.json uses characters other than letters, digits, '-' and '_'")
+            continue
+        if scripts is not None and script not in scripts:
+            continue
+        if not isinstance(per_question, dict):
+            errors.append(f"{script}: must be an object keyed by question_id")
+            continue
+        for question_id, entries in per_question.items():
+            where = f"{script}/{question_id}"
+            if not isinstance(question_id, str) or not question_id.strip():
+                errors.append(f"{script}: empty question_id")
+            elif not isinstance(entries, list) or not entries:
+                errors.append(f"{where}: needs a non-empty list of regions (blank answers have no entry)")
+            else:
+                regions = []
+                for n, entry in enumerate(entries):
+                    region, why = _region(f"{where}[{n}]", entry)
+                    regions.append(region)
+                    if why:
+                        errors.append(why)
+                if all(regions):
+                    out.setdefault(script, {})[question_id] = regions
+    if errors:
+        raise GroundTruthError(errors)
+    return out
 
 
-def discover(gt_root: str | Path, mode: str) -> tuple[list[GtSet], list[str]]:
-    """Sets available for `mode` ("calibration" or "final") plus notes. Never lists a set of the other split."""
+def load_transcript(package_dir: str | Path, script: str, question_id: str) -> str | None:
+    """transcripts/<script>/<question_id>.txt as written (UTF-8), or None if there is none."""
+    check_code("script", script)
+    _safe_name("question_id", question_id)
+    path = Path(package_dir) / "transcripts" / script / f"{question_id}.txt"
+    try:
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise GroundTruthError([f"transcript {script}/{question_id} unreadable: {type(exc).__name__}"]) from None
+
+
+def load_transcripts(package_dir: str | Path, scripts: set[str] | tuple[str, ...]) -> dict[tuple[str, str], str]:
+    """{(script, question_id): text} for the given scripts only (pass calibration scripts; transcripts are for CER)."""
+    out: dict[tuple[str, str], str] = {}
+    for script in sorted(scripts):
+        folder = Path(package_dir) / "transcripts" / check_code("script", script)
+        if not folder.is_dir():
+            continue
+        for file in sorted(folder.glob("*.txt")):
+            text = load_transcript(package_dir, script, file.stem)
+            if text is not None:
+                out[(script, file.stem)] = text
+    return out
+
+
+def discover(gt_root: str | Path, mode: str) -> tuple[list[GtPackage], list[str]]:
+    """Packages under `<gt_root>/packages` with, per package, only the scripts of the requested split.
+
+    `mode` is "calibration" or "final" (the test split). Script PDFs are listed by file name and never opened here;
+    a script of the other split is not even listed.
+    """
     if mode not in ("calibration", "final"):
         raise ValueError("mode must be 'calibration' or 'final'")
     want = "calibration" if mode == "calibration" else "test"
-    root = Path(gt_root)
+    root = Path(gt_root) / "packages"
     if not root.is_dir():
-        return [], [f"ground truth folder not found: {root.name}"]
-    sets: list[GtSet] = []
+        return [], [f"no packages folder under {Path(gt_root).name}"]
+    packages: list[GtPackage] = []
     notes: list[str] = []
     for child in sorted(p for p in root.iterdir() if p.is_dir()):
-        if child.name == TEAM_SET:
-            writers = _team_writers(child)
-            split = team_split(writers)
-            mine = tuple(w for w in writers if split[w] == want)
-            if mine:
-                sets.append(GtSet(TEAM_SET, child, mine))
-            else:
-                notes.append(f"team set has no {want} writers")
-        elif child.name in SET_SPLITS:
-            if split_for(child.name) == want:
-                sets.append(GtSet(child.name, child))
-        else:
-            notes.append(f"ignored unknown ground-truth folder {child.name!r}")
-    if not sets:
-        notes.append(f"no {want} sets found")
-    return sets, notes
+        try:
+            package = load_package(child)
+        except GroundTruthError as exc:
+            notes.append(f"ignored folder {child.name!r}: {exc.errors[0]}")
+            continue
+        folder = child / "scripts"
+        codes = sorted(f.stem for f in folder.glob("*.pdf") if f.is_file() and CODE.fullmatch(f.stem)) \
+            if folder.is_dir() else []
+        mine = tuple(c for c in codes if script_split(package.code, c) == want)
+        if not mine:
+            notes.append(f"package {package.code}: no {want} scripts")
+        packages.append(GtPackage(package.code, package.path, package.subject, mine))
+    if not any(p.scripts for p in packages):
+        notes.append(f"no {want} scripts found")
+    return packages, notes

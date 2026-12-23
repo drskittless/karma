@@ -37,6 +37,33 @@ def cer(reference: str, hypothesis: str) -> float:
     return previous[-1] / len(reference)
 
 
+UNCLEAR = "[?]"
+
+
+def cer_distance(reference: str, hypothesis: str) -> tuple[int, int]:
+    """(edit distance, reference length) where each `[?]` (illegible text) in the reference matches any run of
+    characters, including none, at no cost and does not count towards the length."""
+    parts = reference.split(UNCLEAR)
+    tokens: list[str | None] = []                 # None is a wildcard
+    for n, part in enumerate(parts):
+        tokens += list(part)
+        if n < len(parts) - 1:
+            tokens.append(None)
+    previous = list(range(len(hypothesis) + 1))
+    for t in tokens:
+        if t is None:
+            best, row = previous[0], []
+            for value in previous:                # a wildcard row is the running minimum of the row above
+                best = min(best, value)
+                row.append(best)
+        else:
+            row = [previous[0] + 1]
+            for j, h in enumerate(hypothesis, 1):
+                row.append(min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (t != h)))
+        previous = row
+    return previous[-1], sum(t is not None for t in tokens)
+
+
 @dataclass(frozen=True)
 class Outcome:
     """One evaluated item. `eligible` means the engine would set a mark at threshold 0 (route auto)."""

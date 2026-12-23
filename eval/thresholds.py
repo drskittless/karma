@@ -6,36 +6,17 @@ import json
 import math
 from collections import defaultdict
 from pathlib import Path
-from typing import Iterable
 
 from .metrics import Outcome
 
-SET_SPLITS = {"cbse-30-2-1-W1": "calibration", "cbse-30-2-1-W2": "test", "cbse-30-2-1-W3": "test"}
-TEAM_SET = "team"
-TEAM_CALIBRATION_SHARE = (2, 5)   # 40%
+CALIBRATION_SHARE = 0.4
 
 
-def team_split(writers: Iterable[str]) -> dict[str, str]:
-    """Split team writers: order by sha256('team:'+writer); the first ceil(0.4 n) are calibration, the rest test."""
-    roster = sorted(set(writers), key=lambda w: hashlib.sha256(f"team:{w}".encode()).hexdigest())
-    if any(not w for w in roster):
-        raise ValueError("writer ids must be non-empty")
-    cut = -(-len(roster) * TEAM_CALIBRATION_SHARE[0] // TEAM_CALIBRATION_SHARE[1])
-    return {w: "calibration" if i < cut else "test" for i, w in enumerate(roster)}
-
-
-def split_for(set_id: str, writer: str | None = None, team_writers: Iterable[str] | None = None) -> str:
-    """Split of a ground-truth item. Unknown sets or writers raise (fail closed). The team set needs its roster."""
-    if set_id in SET_SPLITS:
-        return SET_SPLITS[set_id]
-    if set_id == TEAM_SET:
-        if writer is None or team_writers is None:
-            raise ValueError("the team set needs a writer and the writer roster")
-        try:
-            return team_split(team_writers)[writer]
-        except KeyError:
-            raise ValueError(f"unknown team writer {writer!r}") from None
-    raise ValueError(f"unknown ground-truth set {set_id!r}")
+def script_split(package: str, script: str) -> str:
+    """"calibration" or "test" for one answer script (K26): a fixed hash of `<package>/<script>`, so a script never
+    changes sides whatever else is added later. All answers of a script are on the same side."""
+    share = int(hashlib.sha256(f"{package}/{script}".encode()).hexdigest()[:8], 16) / 2**32
+    return "calibration" if share < CALIBRATION_SHARE else "test"
 
 
 def _calibration_only(outcomes: list[Outcome]) -> None:
