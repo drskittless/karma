@@ -14,16 +14,15 @@ been validated on answer booklets, so its boxes would be unverified; this is rep
 
 Every reading is a raw, unconfirmed machine reading. Nothing here produces a mark. If the model is unavailable the
 page is stored with text_source 'none' and the examiner transcribes manually. A busy or timed-out model is temporary:
-pages still needing OCR are not stored, the document is 'failed', and processing it again reads them.
+pages still needing OCR are not stored, the document is 'failed', and processing it again reads them (jobs.py
+retries automatically, MAX_ATTEMPTS in total).
 
-Jobs are durable: status lives in the `documents` table, pages are committed one by one, and on restart any
-document left 'processing' is queued again and resumes at the first unprocessed page.
+The durable queue is in jobs.py. Pages are committed one by one so interrupted work can resume.
 """
 from __future__ import annotations
 
 import io
 import re
-import threading
 import time
 import uuid
 from collections import Counter
@@ -34,6 +33,7 @@ from sqlalchemy.orm import Session
 
 from karma_web import pdfs, reading, storage
 from karma_web.db import Booklet, Document, DocumentPage
+from karma_web.jobs import Jobs as Jobs, enqueue
 
 KINDS = ("answer_booklet", "question_paper", "answer_key")
 ANGLES = (0, 90, 270)
@@ -48,7 +48,7 @@ LAYOUT_NOTE = ("layout detector not run: trained on printed documents (DocLayNet
 # ---------------------------------------------------------------------------------------------------------------
 def register(s: Session, root, *, kind: str, exam_id: int, data: bytes, filename: str, pages: int, actor: str,
              log, booklet_pk: int | None = None) -> Document:
-    """Store the original PDF and create its document record (status queued). Call inside `audited`."""
+    """Store the original PDF and register its document. Call inside `audited`."""
     assert kind in KINDS
     sha = storage.put(s, root, data, "application/pdf", filename)
     if kind != "answer_booklet":                            # one current question paper / answer key per exam
@@ -56,9 +56,13 @@ def register(s: Session, root, *, kind: str, exam_id: int, data: bytes, filename
                                                     Document.superseded.is_(False))).all():
             old.superseded = True
     d = Document(doc_id=uuid.uuid4().hex, kind=kind, exam_id=exam_id, booklet_pk=booklet_pk, sha256=sha,
-                 filename=(filename or "")[:256], size=len(data), pages=pages, status="queued", uploaded_by=actor)
+                 filename=(filename or "")[:256], size=len(data), pages=pages, uploaded_by=actor)
+    if kind == "answer_booklet":
+        d.status, d.message = "failed", "booklet upload incomplete"  # queued with the final page_add command
     s.add(d)
     s.flush()
+    if kind != "answer_booklet":
+        enqueue(s, d)
     log.append(actor, "document_uploaded", doc_id=d.doc_id, kind=kind, exam_id=exam_id, sha256=sha, pages=pages,
                size=len(data))
     return d
@@ -224,14 +228,14 @@ def auto_score(s: Session, booklet_pk: int) -> dict | None:
     from karma_web.db import Exam
     from karma_web.state import audited, load
     b = s.get(Booklet, booklet_pk)
-    e = s.get(Exam, b.exam_id)
-    row = autoscore.active_scheme(s, b.exam_id)
-    if not e.ai_suggestions or row is None:
-        return None
     try:
-        scheme = schemes_io.load(row.doc, row.author, row.status, row.reviewer, row.signer, row.fingerprint)
-        st = load(s, b)
         with audited(s) as log:
+            e = s.get(Exam, b.exam_id, populate_existing=True)
+            row = autoscore.active_scheme(s, b.exam_id)
+            if not e.ai_suggestions or row is None:
+                return None
+            scheme = schemes_io.load(row.doc, row.author, row.status, row.reviewer, row.signer, row.fingerprint)
+            st = load(s, b)
             return autoscore.score_booklet(s, log, b, st.capture.current(), row, scheme,
                                            set(st.ws.marks) if st.ws else set())
     except Exception as ex:                                    # manual marking stays available
@@ -289,7 +293,7 @@ def _read_all_angles(model, img, key: str = "") -> dict[int, tuple[float, list, 
 # ---------------------------------------------------------------------------------------------------------------
 def process_document(Sessions, settings, doc_pk: int) -> None:
     """Process every page that has no DocumentPage row yet. Safe to call again (resumes; idempotent per page)."""
-    from karma_web.state import audited, load
+    from karma_web.state import audited, begin_write, load
     with Sessions() as s:
         d = s.get(Document, doc_pk)
         if d is None or d.status == "processed" and not _missing_pages(s, d, settings):
@@ -301,9 +305,12 @@ def process_document(Sessions, settings, doc_pk: int) -> None:
             texts = pdfs.page_texts(data)
             if d.kind == "answer_booklet":
                 st = load(s, s.get(Booklet, d.booklet_pk))
+                if sum(p.revision == 1 for p in st.capture.history) < d.pages:
+                    raise ValueError("booklet upload incomplete")
                 todo = [(p.page_no, p.revision, p.image_ref.removeprefix("file:")) for p in st.capture.current()]
             else:
                 pngs = pdfs.render_pages(data, settings.render_dpi)
+                begin_write(s)
                 todo = []
                 for i, png in enumerate(pngs, 1):
                     todo.append((i, 1, storage.put(s, settings.storage_dir, png, "image/png",
@@ -381,8 +388,8 @@ def process_document(Sessions, settings, doc_pk: int) -> None:
                     s.add(row)
                     done.add((page_no, rev))
                     counts["model"] += 1
-                d.pages_done = len(done)
-                s.commit()
+                    d.pages_done = len(done)
+                    s.commit()                              # per page, so API writes are not kept waiting
             if d.kind == "answer_booklet":
                 flag_blur(s.scalars(select(DocumentPage).where(DocumentPage.document_id == d.id)).all())
                 s.commit()
@@ -401,16 +408,15 @@ def process_document(Sessions, settings, doc_pk: int) -> None:
             if maths_note:
                 notes.append(maths_note)
             notes.append(LAYOUT_NOTE)
-            d.status, d.message = "processed", "; ".join(notes)
-            d.pages_done = len(done)
-            d.processed_at = datetime.now(timezone.utc)
-            s.commit()
+            if d.kind == "answer_booklet":
+                auto_score(s, d.booklet_pk)
             with audited(s) as log:
+                d.status, d.message = "processed", "; ".join(notes)
+                d.pages_done = len(done)
+                d.processed_at = datetime.now(timezone.utc)
                 log.append("system", "document_processed", doc_id=d.doc_id, kind=d.kind, pages=d.pages_done,
                            pdf_text=counts["pdf_text"], model_read=counts["model"], unread=counts["none"],
                            model=model.name if model else None)
-            if d.kind == "answer_booklet":
-                auto_score(s, d.booklet_pk)
         except Exception as e:                                 # report, never pretend success
             s.rollback()
             d = s.get(Document, doc_pk)
@@ -424,7 +430,10 @@ def _fill(s, settings, row, angle, res, model, basis):
     conf, readings, im = res
     row.rotation, row.rotation_basis = angle, basis
     if angle:
-        row.view_sha = storage.put(s, settings.storage_dir, _png(im), "image/png",
+        from karma_web.state import begin_write
+        png = _png(im)
+        begin_write(s)
+        row.view_sha = storage.put(s, settings.storage_dir, png, "image/png",
                                    f"oriented_{row.image_sha[:12]}_r{angle}.png")
     row.lines = _lines(readings, im.shape[1], im.shape[0])
     row.text = _text(readings)
@@ -515,7 +524,7 @@ def _maths_pass(s: Session, settings, d: Document, keys: list[tuple[int, int]]) 
     pending until its last attempt."""
     from karma_ml.hwr.recognizers import _merge_lines, _union
     from karma_web import autoscore
-    from karma_web.state import WRITE_LOCK, audited, load
+    from karma_web.state import WRITE_LOCK, audited, begin_write, load
 
     b = s.get(Booklet, d.booklet_pk)
     st = load(s, b)
@@ -540,9 +549,11 @@ def _maths_pass(s: Session, settings, d: Document, keys: list[tuple[int, int]]) 
 
     for i, row in enumerate(todo, 1):
         with WRITE_LOCK:
+            begin_write(s)
             s.refresh(row)
             page = (row.page_no, row.revision)
             if not _maths_pending(row) or page not in {(p.page_no, p.revision) for p in load(s, b).capture.current()}:
+                s.commit()
                 continue
             boxes = content_boxes(row, None if sc is None else spans.get(page, []))
             if not boxes:
@@ -551,6 +562,7 @@ def _maths_pass(s: Session, settings, d: Document, keys: list[tuple[int, int]]) 
                 done += 1
                 continue
             if unavailable:
+                s.commit()
                 continue
             sha = row.view_sha
             row.maths_attempts += 1
@@ -640,50 +652,3 @@ def _missing_pages(s: Session, d: Document, settings=None) -> bool:
         return True
     return (bool((settings or Settings()).maths_model) and st.exam.reader_kind() == "maths"
             and any(_maths_pending(p) for p in current))
-
-
-# ---------------------------------------------------------------------------------------------------------------
-class Jobs:
-    """Runs queued documents one at a time. mode: 'thread' (background worker), 'inline' (in the request; tests)
-    or 'off' (queued until a worker runs)."""
-
-    def __init__(self, Sessions, settings) -> None:
-        self.Sessions, self.settings, self.mode = Sessions, settings, settings.job_mode
-        self._wake = threading.Event()
-        self._thread: threading.Thread | None = None
-        with Sessions() as s:                                  # recovery after a crash or restart
-            for d in s.scalars(select(Document).where(Document.status == "processing")).all():
-                d.status = "queued"
-            s.commit()
-        if self.mode == "thread":
-            self._thread = threading.Thread(target=self._run, name="karma-jobs", daemon=True)
-            self._thread.start()
-
-    def enqueue(self, s: Session, d: Document) -> None:
-        d.status, d.message = "queued", ""
-        s.commit()
-        if self.mode == "inline":
-            process_document(self.Sessions, self.settings, d.id)
-            s.refresh(d)
-        else:
-            self._wake.set()
-
-    def _run(self) -> None:
-        while True:
-            with self.Sessions() as s:
-                d = s.scalars(select(Document).where(Document.status == "queued").order_by(Document.id)).first()
-                pk = d.id if d else None
-            if pk is None:
-                self._wake.wait(5)
-                self._wake.clear()
-                continue
-            try:
-                process_document(self.Sessions, self.settings, pk)
-            except Exception:                                  # one bad document must never stop the worker
-                import traceback
-                traceback.print_exc()
-                with self.Sessions() as s:
-                    d = s.get(Document, pk)
-                    if d is not None and d.status in ("queued", "processing"):
-                        d.status, d.message = "failed", "processing error; see the server log"
-                        s.commit()

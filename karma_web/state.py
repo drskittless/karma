@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from karma.audit import AuditEntry, AuditLog
@@ -30,8 +30,14 @@ class ExamClosed(Exception):
     pass
 
 
-# One writer at a time (pilot: single process). Commands are short; reads do not take the lock.
+# Serialize local writers; SQLite also serializes the API and worker processes.
 WRITE_LOCK = threading.RLock()
+
+
+def begin_write(session: Session) -> None:
+    if session.get_bind().dialect.name == "sqlite":
+        # Acquire the writer before reading shared state, even if DML already started the transaction.
+        session.execute(text("UPDATE audit_entries SET seq = seq WHERE 0"))
 
 
 class PersistentAudit(AuditLog):
@@ -156,11 +162,13 @@ def load(session: Session, booklet: Booklet) -> BookletState:
 
 
 def execute(session: Session, booklet: Booklet, kind: str, args: dict, actor: str,
-            *, service_ms: float | None = None) -> tuple[BookletState, Any]:
+            *, service_ms: float | None = None, commit: bool = True) -> tuple[BookletState, Any]:
     """Apply one command and commit. On success the command is stored; audit entries (including 'blocked'
     records written by a refused command) are persisted either way. A repeated op_id is acknowledged by the
-    core without a second effect and is not stored again."""
+    core without a second effect and is not stored again. With `commit=False` the caller owns the transaction: a
+    successful command is only flushed, and a refused one raises without committing, so the caller must roll back."""
     with WRITE_LOCK:
+        begin_write(session)
         st = load(session, booklet)
         if st.exam.closed_by:                                # archived exams accept no further commands
             raise ExamClosed(f"exam {st.exam.set_id} is closed: an administrator must reopen it first")
@@ -168,15 +176,26 @@ def execute(session: Session, booklet: Booklet, kind: str, args: dict, actor: st
         try:
             result = st.apply(kind, args, actor, service_ms=service_ms)
         except Exception:
-            st.audit.flush()
-            session.commit()
+            if commit:          # else the caller rolls back, dropping its earlier flushed writes too
+                st.audit.flush()
+                session.commit()
             raise
         if not repeat:
             seq = (session.scalar(select(func.max(Operation.seq)).where(Operation.booklet_id == booklet.id)) or 0) + 1
             session.add(Operation(booklet_id=booklet.id, seq=seq, kind=kind, args=args, actor=actor))
             st.last_seq = seq
+            if kind == "page_supersede" or (kind == "page_add" and
+                                            sum(p.revision == 1 for p in st.capture.history) ==
+                                            (booklet.page_count or st.exam.expected_pages)):
+                from karma_web.jobs import enqueue
+                from karma_web.processing import booklet_document
+                if document := booklet_document(session, booklet.id):
+                    enqueue(session, document)
         st.audit.flush()
-        session.commit()
+        if commit:
+            session.commit()
+        else:
+            session.flush()
         return st, result
 
 
@@ -190,6 +209,7 @@ class audited:
     def __enter__(self) -> PersistentAudit:
         WRITE_LOCK.acquire()
         try:
+            begin_write(self.session)
             self.audit = PersistentAudit(self.session)
         except Exception:
             WRITE_LOCK.release()

@@ -6,7 +6,8 @@ from sqlalchemy import select
 
 from karma.access import Role
 from karma_web import storage
-from karma_web.db import Document, DocumentPage
+from karma_web.db import Document, DocumentJob, DocumentPage
+from karma_web.jobs import enqueue
 from karma_web.deps import assigned, DB, doc_or_404, exam_for, JobsDep, Me, need
 from karma_web.state import audited
 from karma_web.views import _doc, _doc_page, _file_owner
@@ -34,11 +35,14 @@ def document_detail(doc_id: str, u: Me, s: DB):
 def document_process(doc_id: str, u: Me, s: DB, jobs: JobsDep):
     d = doc_or_404(s, doc_id, u)
     need(u, "capture" if d.kind == "answer_booklet" else "upload_reference")
-    if d.status == "processing":
-        raise HTTPException(409, "already processing")
     with audited(s) as log:
+        s.refresh(d)
+        job = s.get(DocumentJob, d.id)
+        if job is not None and job.running:
+            raise HTTPException(409, "already processing")
+        enqueue(s, d)
         log.append(u.username, "document_processing_requested", doc_id=d.doc_id, kind=d.kind)
-    jobs.enqueue(s, d)
+    jobs.after_commit(s, d)
     return _doc(d)
 
 

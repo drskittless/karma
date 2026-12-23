@@ -13,6 +13,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - Follow imports already present in this folder. `karma/` stays independent of web, model and research packages.
 
 ## Invariants
+- Keep the document worker mode and queue schema in sync across ARCHITECTURE.md, DATABASE.md and DEVELOPMENT.md.
 - Keep docs in product, team and memory locations. Product records decisions and historical facts; team docs define current collaboration rules.
 
 ## Do / Don't

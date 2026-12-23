@@ -1,20 +1,24 @@
 """Background auto-marking and the choice of marker (issue #20). Fakes only; no real models."""
+import sqlite3
 import threading
+import time
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from karma.contracts.fake import FakeMarkingService
-from karma.marking.workspace import AUTO_MARK_ACTOR
-from karma_web import autoscore, demo, processing, reading
+from karma.marking.workspace import AUTO_MARK_ACTOR, Conflict, Workspace
+from karma_web import autoscore, demo, jobs, processing, reading, workspace_ops
 from karma_web.api import create_app
 from karma_web.config import Settings
-from karma_web.db import AuditRow, Booklet, DocumentPage, Exam, Operation, Region
+from karma_web.db import AuditRow, Booklet, Document, DocumentJob, DocumentPage, Exam, Operation, Region
 from karma_web.marking_queue import MarkingQueue
-from karma_web.state import WRITE_LOCK
+from karma_web.state import WRITE_LOCK, load
 from tests.test_auto_mark import _result, _toggle
+from tests.test_documents import held_work, wait_for, write_probe
 from tests.test_web_api import H, client, h, ready_booklet, region, settings, signoff, step, upload_booklet, ws  # noqa: F401
 
 
@@ -506,3 +510,211 @@ def test_a_box_drawn_on_an_outdated_screen_writes_nothing(client, H, monkeypatch
     assert post(view_sha=shown(client, H, bid)).status_code == 200 and marker.calls == ["Q22"]
     after = written(client)
     assert post(view_sha=seen).status_code == 200 and written(client) == after      # a used op_id: as before
+
+
+def test_process_mode_marks_a_region_while_the_document_worker_reads(client, H, monkeypatch, use, settings):
+    monkeypatch.setattr(autoscore, "marking_service", Marker())
+    e, bid = booklet(client, H)
+    with TestClient(create_app(replace(settings, job_mode="off"))) as off:
+        other = upload_booklet(off, H, e["id"], "BK0002")["document"]["doc_id"]     # its job waits for the worker
+    monkeypatch.setattr(jobs, "_work", held_work)
+    hold = settings.app_dir / "hold"
+    hold.touch()
+    app = create_app(replace(settings, job_mode="process"))
+    with TestClient(app) as server:
+        try:
+            wait_for((settings.app_dir / "entered").exists)
+            draw(server, H, bid)
+            wait_for(lambda: ws(server, H, bid)["marks"], 10)
+            assert {m["examiner"] for m in ws(server, H, bid)["marks"]} == {AUTO_MARK_ACTOR}
+            with app.state.sessions() as s:
+                assert s.scalar(select(Document).where(Document.doc_id == other)).status == "processing"
+        finally:
+            hold.unlink()
+            app.state.marking.close()
+
+
+def test_another_process_cannot_change_the_answer_between_recheck_and_commit(client, H, monkeypatch, settings):
+    """The document worker is another process: WRITE_LOCK does not stop it, the database write lock must."""
+    monkeypatch.setattr(autoscore, "marking_service", Marker())
+    _, bid = booklet(client, H)
+    execute, blocked = autoscore.execute, []
+
+    def write_first(*args, **kwargs):
+        conn = sqlite3.connect(settings.app_dir / "karma.db", timeout=0.1)
+        try:
+            with conn:
+                conn.execute("UPDATE document_pages SET text_source = 'none' WHERE page_no = 4")
+        except sqlite3.OperationalError as exc:
+            blocked.append(str(exc))
+        finally:
+            conn.close()
+        return execute(*args, **kwargs)
+
+    monkeypatch.setattr(autoscore, "execute", write_first)
+    assert draw(client, H, bid)["marks"]
+    assert blocked == ["database is locked"]
+
+
+def test_a_recheck_that_drops_the_answer_releases_the_database(client, H, monkeypatch, settings):
+    e, b = ready_booklet(client, H)
+    rid = draw(client, H, b["id"])["regions"][0]["id"]              # auto-mark still off
+    assert _toggle(client, H, e, True).status_code == 200
+    review = autoscore._review_result
+
+    def switched_off_meanwhile(*args):
+        out = review(*args)
+        with client.app.state.sessions() as s:
+            s.scalar(select(Exam)).auto_mark = False
+            s.commit()
+        return out
+
+    monkeypatch.setattr(autoscore, "_review_result", switched_off_meanwhile)
+    with client.app.state.sessions() as s:
+        booklet_row = s.get(Booklet, b["id"])
+        revision = ws(client, H, b["id"])["revisions"]["Q22"]
+        autoscore.mark_confirmed_region(s, booklet_row, rid, revision, settings)
+        conn = sqlite3.connect(settings.app_dir / "karma.db", timeout=0, isolation_level=None)
+        try:
+            conn.execute("BEGIN IMMEDIATE")                         # while the marking session is still open
+            conn.execute("ROLLBACK")
+        finally:
+            conn.close()
+    assert auto_ops(client) == []
+
+
+def held(settings):
+    """Whether some connection holds the database write lock."""
+    try:
+        write_probe(settings)
+    except sqlite3.OperationalError:
+        return True
+    return False
+
+
+def create(client, s, bid, **changes):
+    """Call create_region the way a route does, keeping its session `s` open."""
+    s.info["marking"] = client.app.state.marking
+    st = load(s, s.get(Booklet, bid))
+    args = dict(page_no=2, revision=1, box=(0.05, 0.05, 0.9, 0.4), qid="Q22", oid="A", op_id="region-check-1",
+                expected_revision=st.ws.revision("Q22"), action="region_drawn") | changes
+    return workspace_ops.create_region(s, st, SimpleNamespace(username="teacher"), **args)
+
+
+def test_the_region_check_and_write_share_one_database_transaction(client, H, monkeypatch, settings):
+    marker = Marker(hook=lambda: write_probe(settings))             # never held while the marker runs
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    _, bid = booklet(client, H)
+    drawn_on = shown(client, H, bid)
+    check, after_attempt, seen = processing.shown_sha, workspace_ops.invalidate_auto_marks, []
+
+    def checked(*args):
+        seen.append(("check", held(settings)))
+        return check(*args)
+
+    def attempt_written(*args, **kwargs):
+        seen.append(("attempt written", held(settings)))           # no other process got in since the check
+        return after_attempt(*args, **kwargs)
+
+    monkeypatch.setattr(processing, "shown_sha", checked)
+    monkeypatch.setattr(workspace_ops, "invalidate_auto_marks", attempt_written)
+    with client.app.state.sessions() as s:
+        create(client, s, bid, view_sha=drawn_on)
+        assert not held(settings)
+    assert [entry for entry in seen if entry[0] == "attempt written"] == [("attempt written", True)]
+    assert next(locked for name, locked in seen if name == "check") is True
+    assert marker.calls == ["Q22"] and ws(client, H, bid)["marks"]
+
+
+@pytest.mark.parametrize("changes", [
+    {"revision": 9},                                                # 422: not the current page revision
+    {"view_sha": "0" * 64},                                         # 409: the page was turned
+    {"suggestion_id": 999},                                         # 409: suggestion no longer open
+    {"op_id": "used-op-1", "box": (0.1, 0.1, 0.5, 0.2)},            # 409: op_id already used
+    {"qid": "Q99", "expected_revision": 0},                         # refused by the scheme
+    {"expected_revision": 99},                                      # refused by the workspace command
+])
+def test_a_refused_region_releases_the_database(client, H, monkeypatch, settings, changes):
+    monkeypatch.setattr(autoscore, "marking_service", Marker())
+    _, bid = booklet(client, H, enabled=False)
+    with client.app.state.sessions() as s:
+        create(client, s, bid, op_id="used-op-1")
+    before, at_check = written(client), []
+    loaded = workspace_ops.load
+
+    def checked(*args):
+        at_check.append(held(settings))
+        return loaded(*args)
+
+    monkeypatch.setattr(workspace_ops, "load", checked)
+    with client.app.state.sessions() as s:
+        with pytest.raises(Exception) as refusal:
+            create(client, s, bid, **changes)
+        assert not held(settings)                                   # while the request's session is still open
+    assert at_check[0] is True, refusal.value
+    assert written(client) == before                                # no operation, region or audit row
+
+
+def test_a_failed_invalidation_stores_no_part_of_the_region(client, H, monkeypatch):
+    monkeypatch.setattr(autoscore, "marking_service", Marker())
+    _, bid = booklet(client, H)
+    assert draw(client, H, bid)["marks"]                            # the next region must invalidate this mark
+    before = written(client)
+
+    def refused(*_):
+        raise Conflict("synthetic refusal")
+
+    with monkeypatch.context() as m, client.app.state.sessions() as s:
+        m.setattr(Workspace, "invalidate_auto_marks", refused)
+        with pytest.raises(Conflict, match="synthetic"):
+            create(client, s, bid)
+    assert written(client) == before
+    with client.app.state.sessions() as s:
+        create(client, s, bid)                                      # the same op_id is still unused
+    assert written(client)[:2] == [before[0] + 2, before[1] + 1]
+
+
+def test_attempt_invalidation_and_region_are_stored_in_one_commit(client, H, monkeypatch):
+    monkeypatch.setattr(autoscore, "marking_service", Marker())
+    _, bid = booklet(client, H)
+    assert draw(client, H, bid)["marks"]
+    before, commits = written(client), []
+    with client.app.state.sessions() as s:
+        event.listen(s, "after_commit", lambda _: commits.append(written(client)))
+        create(client, s, bid)
+    [after] = commits                                               # one commit holds all of it
+    assert after == written(client) and after[:2] == [before[0] + 2, before[1] + 1]
+    with client.app.state.sessions() as s:
+        kinds = [o.kind for o in s.scalars(select(Operation).order_by(Operation.id))]
+    assert kinds[-2:] == ["ws_attempt", "ws_auto_invalidate"]
+    assert client.get("/api/audit", headers=H["admin"]).json()["verified"] is True
+
+
+def test_the_document_worker_turns_the_page_while_the_answer_waits(client, H, monkeypatch, use, settings):
+    marker = Marker()
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    gate = hold_items(monkeypatch)
+    _, bid = booklet(client, H)
+    unprocess(client)
+    q = use(job_mode="thread")
+    try:
+        drawn_on = shown(client, H, bid)                            # the scan: page 2 is not processed yet
+        assert draw(client, H, bid)["automation"]["marking"] == ["Q22"]
+        with client.app.state.sessions() as s:
+            d = s.scalar(select(Document).where(Document.booklet_pk == bid))
+            jobs.enqueue(s, d)
+            s.commit()
+
+        def finished():
+            with client.app.state.sessions() as s:
+                return s.get(DocumentJob, d.id) is None
+
+        monkeypatch.setattr(jobs, "_work", held_work)               # no `hold` file: it only reads, turning pages
+        with TestClient(create_app(replace(settings, job_mode="process", maths_model=""))):
+            wait_for(finished)
+        assert shown(client, H, bid) != drawn_on
+    finally:
+        gate.set()
+    q.close()
+    assert marker.calls == []
+    assert_referred_as_turned(client, H, bid)

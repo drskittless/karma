@@ -16,6 +16,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Invariants
 - Synthetic data and scratch databases only. Tests must not need private models unless explicitly gated.
+- `test_documents.py` covers queue upgrade, interrupted claims, clean restarts, crashes, busy-reader retries, concurrent rescans, write locks and background worker startup with scratch SQLite files. `held_work` is a spawned worker that pauses while the `hold` file exists; always remove the file or close the app.
 - `test_auto_mark.py` covers the Lane B exam opt-in, active workspace evidence, measured audit timing and replay with the fake marking service.
 - `test_marking_queue.py` covers the background queue and the `KARMA_AUTO_MARKER` choice with fakes only; it holds workers with events and closes them.
 
@@ -24,4 +25,4 @@ Agent: see `.claude/agents/` for canonical roles.
 - Issue #13 regressions live in `test_acceptance.py` (release and export gates, receipt rounding) and `test_web_api.py` (signed scheme replay integrity and JSON/CSV rounding).
 
 ## Last verified
-- 2026-12-22; owners checked against ownership list.
+- 2026-12-23; owners checked against ownership list.

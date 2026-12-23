@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import uuid
+from threading import Thread
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,6 +13,8 @@ from karma_web import auth, demo
 from karma_web.api import create_app
 from karma_web.config import Settings
 from karma_web.db import SchemeRow, make_engine, make_sessionmaker
+from karma_web.routers import results
+from karma_web.state import PersistentAudit, begin_write
 
 PW = "test-password-123"
 USERS = {"admin": Role.ADMIN, "scanner": Role.SCANNER, "teacher": Role.TEACHER, "teacher2": Role.TEACHER}
@@ -574,3 +577,33 @@ def test_mark_question_image_awards_and_service_failure(client):
         result = response.json()
         assert (result["route"], result["marks"], result["steps"]) == ("teacher", None, [])
         assert "private service error" not in response.text
+
+
+def test_signoff_keeps_the_audit_chain_when_another_process_writes(client, H, monkeypatch):
+    """The document worker appends to the same chain from its own process, outside WRITE_LOCK."""
+    e, b = ready_booklet(client, H)
+    mark_all(client, H, b["id"])
+    export, writers = results.export, []
+
+    def worker_write():
+        with client.app.state.sessions.begin() as s:
+            begin_write(s)
+            log = PersistentAudit(s)
+            log.append("system", "synthetic_worker_entry")
+            log.flush()
+
+    def export_while_the_worker_writes(*args):
+        writers.append(Thread(target=worker_write))
+        writers[0].start()
+        writers[0].join(0.5)
+        return export(*args)
+
+    monkeypatch.setattr(results, "export", export_while_the_worker_writes)
+    try:
+        r = signoff(client, H, b["id"])
+    finally:
+        for t in writers:
+            t.join(10)
+    assert r.status_code == 200, r.text
+    log = client.get("/api/audit?limit=2000", headers=H["admin"]).json()
+    assert log["verified"] and {"exported", "synthetic_worker_entry"} <= {x["action"] for x in log["entries"]}

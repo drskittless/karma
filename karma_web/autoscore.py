@@ -45,7 +45,7 @@ from karma_web import processing, reading, storage
 from karma_web.config import Settings
 from karma_web.db import Booklet, Exam, MachineScore, Region, SchemeRow
 from karma_web.marking_service import QuestionService
-from karma_web.state import WRITE_LOCK, execute, load
+from karma_web.state import WRITE_LOCK, begin_write, execute, load
 
 MODEL_VERSION = "autoscore-1 (pp-ocrv5 lines + m12 maths check)"
 
@@ -196,20 +196,25 @@ def mark_confirmed_region(s, booklet, region_id, revision, settings, view_sha=No
         result, decisions, reason = _review_result(s, st.scheme, ctx, timing, settings)
         with WRITE_LOCK:
             s.rollback()
-            s.expire_all()
-            region = s.get(Region, region_id)
-            if region is None or region.booklet_id != pk or (booklet := s.get(Booklet, pk)) is None:
-                return
-            st = load(s, booklet)
-            if (latest := _auto_context(s, st, region, settings, view_sha)) is None or latest["expected_revision"] != revision:
-                return
-            if latest == ctx:
-                execute(s, booklet, "ws_auto_mark", {
-                    **ctx, "op_id": uuid4().hex, "route": "auto" if decisions else "teacher", "reason": reason,
-                    "result": result, "decisions": decisions,
-                }, AUTO_MARK_ACTOR, **timing)
-                return
-            ctx = latest
+            begin_write(s)      # the document worker is another process: hold the database, not only this lock
+            try:
+                s.expire_all()
+                region = s.get(Region, region_id)
+                if region is None or region.booklet_id != pk or (booklet := s.get(Booklet, pk)) is None:
+                    return
+                st = load(s, booklet)
+                latest = _auto_context(s, st, region, settings, view_sha)
+                if latest is None or latest["expected_revision"] != revision:
+                    return
+                if latest == ctx:
+                    execute(s, booklet, "ws_auto_mark", {
+                        **ctx, "op_id": uuid4().hex, "route": "auto" if decisions else "teacher", "reason": reason,
+                        "result": result, "decisions": decisions,
+                    }, AUTO_MARK_ACTOR, **timing)
+                    return
+                ctx = latest
+            finally:
+                s.rollback()    # releases the database unless execute committed; never held during inference
 
 
 def maths_version(model: str) -> str:

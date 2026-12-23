@@ -67,7 +67,7 @@ async def upload_booklet(eid: int, u: Me, s: DB, settings: Cfg, jobs: JobsDep, b
         execute(s, b, "page_add", {"booklet_id": booklet_id, "page_no": i, "revision": 1, "checksum": sha,
                                    "image_ref": f"file:{sha}", "blank_suspected": _looks_blank(png)},
                 u.username)
-    jobs.enqueue(s, d)                                   # orientation + reading run in the background
+    jobs.after_commit(s, d)                                   # orientation + reading run in the background
     return booklet_detail(b.id, u, s)
 
 
@@ -109,7 +109,7 @@ async def rescan(bid: int, page_no: int, u: Me, s: DB, settings: Cfg, jobs: Jobs
                        page_no=page_no, revision=new_rev)
     d = processing.booklet_document(s, b.id)
     if d is not None:
-        jobs.enqueue(s, d)                               # processes only the new page revision
+        jobs.after_commit(s, d)                               # processes only the new page revision
     return _booklet_state(s, st)
 
 

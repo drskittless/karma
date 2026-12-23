@@ -27,7 +27,7 @@ async def upload_qp(eid: int, u: Me, s: DB, settings: Cfg, jobs: JobsDep, file: 
         e.question_paper_sha = d.sha256
         log.append(u.username, "question_paper_uploaded", set_id=e.set_id, sha256=e.question_paper_sha,
                    doc_id=d.doc_id)
-    jobs.enqueue(s, d)
+    jobs.after_commit(s, d)
     return {**_exam(e), "document": _doc(d)}
 
 
@@ -44,7 +44,7 @@ async def upload_scheme_pdf(eid: int, u: Me, s: DB, settings: Cfg, jobs: JobsDep
         e.scheme_text = pdfs.text_layer(data)
         log.append(u.username, "scheme_pdf_uploaded", set_id=e.set_id, sha256=e.scheme_pdf_sha,
                    text_chars=len(e.scheme_text), doc_id=d.doc_id)
-    jobs.enqueue(s, d)
+    jobs.after_commit(s, d)
     draft = _auto_draft(s, e, u.username)               # D35: the first draft is made for the admin
     return {**_exam(e), "document": _doc(d), "text_chars": len(e.scheme_text),
             "draft_scheme": _scheme_row(draft) if draft else None,
