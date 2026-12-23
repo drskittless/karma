@@ -4,12 +4,15 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import null, select
 
-from karma_web import demo, processing, reading
-from karma_web.db import Document, DocumentPage, MachineScore, Operation, Region, make_engine, make_sessionmaker
+from karma_web import demo, jobs, processing, reading
+from karma_web.api import create_app
+from karma_web.db import Document, DocumentJob, DocumentPage, MachineScore, Operation, Region, make_engine, make_sessionmaker
 from karma_web.routers import machine
 from karma_ml.hwr.recognizers import Reading
+from tests.test_documents import wait_for
 from tests.test_web_api import H, client, settings, setup_exam, upload_booklet  # noqa: F401
 
 
@@ -447,3 +450,44 @@ def test_approve_confident_skips_a_row_that_changed_meanwhile(client, H, monkeyp
     assert r.status_code == 200, r.text
     assert _marks(client, H, bid) == [("S1", "award")]
     assert r.json()["counts"]["decided"] == 1
+
+
+def partly_read_work(settings, *args):
+    """Worker process entry: the maths reader fails on the lower of the two answer lines of page 1."""
+    class Maths:
+        name = "stub-maths"
+
+        def read_lines(self, img, boxes):
+            if any(b[1] > img.shape[0] * 0.65 for b in boxes):
+                raise RuntimeError("bad crop")
+            return [Reading("x = 2", 0.999, b, 0.95) for b in boxes]
+
+    processing._model = lambda _: (_Stub(), "")
+    processing._maths_model = lambda _: (Maths(), "stub-maths")
+    processing.content_boxes = lambda p, _: [[0.3, y, 0.3, 0.02] for y in (0.6, 0.7)] if p.page_no == 1 else []
+    jobs._work(settings, *args)
+
+
+def test_a_page_the_document_worker_leaves_partly_read_goes_to_the_teacher(client, H, settings, monkeypatch):
+    b, sessions, pk = _maths_booklet(client, H, settings, monkeypatch)
+    with sessions() as s:
+        page = s.query(DocumentPage).filter_by(document_id=pk, page_no=1).one()
+        page.lines = [_line("22) linear equations", 0.50), _line("x = 2", 0.60), _line("(B)", 0.70)]
+        s.query(DocumentPage).filter_by(document_id=pk).update({"maths_lines": null(), "maths_attempts": 0})
+        s.query(MachineScore).delete()                              # every row seen below is the worker's
+        jobs.enqueue(s, s.get(Document, pk))
+        s.commit()
+
+    def finished():
+        with sessions() as s:
+            return s.get(DocumentJob, pk) is None
+
+    monkeypatch.setattr(jobs, "_work", partly_read_work)
+    with TestClient(create_app(replace(settings, job_mode="process", maths_model="stub-maths"))):
+        wait_for(finished)
+    with sessions() as s:
+        page = s.query(DocumentPage).filter_by(document_id=pk, page_no=1).one()
+        assert page.maths_incomplete is True and len(page.maths_lines) == 1
+        got = {m.step_id: m for m in s.query(MachineScore).filter_by(booklet_id=b["id"], question_id="Q22")}
+        assert got["S1"].needs_teacher and got["S2"].needs_teacher
+        assert got["S1"].suggestion == "none" and "could not be read" in got["S1"].reason

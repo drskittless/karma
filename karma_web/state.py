@@ -162,10 +162,11 @@ def load(session: Session, booklet: Booklet) -> BookletState:
 
 
 def execute(session: Session, booklet: Booklet, kind: str, args: dict, actor: str,
-            *, service_ms: float | None = None) -> tuple[BookletState, Any]:
+            *, service_ms: float | None = None, commit: bool = True) -> tuple[BookletState, Any]:
     """Apply one command and commit. On success the command is stored; audit entries (including 'blocked'
     records written by a refused command) are persisted either way. A repeated op_id is acknowledged by the
-    core without a second effect and is not stored again."""
+    core without a second effect and is not stored again. With `commit=False` the caller owns the transaction: a
+    successful command is only flushed, and a refused one raises without committing, so the caller must roll back."""
     with WRITE_LOCK:
         begin_write(session)
         st = load(session, booklet)
@@ -175,8 +176,9 @@ def execute(session: Session, booklet: Booklet, kind: str, args: dict, actor: st
         try:
             result = st.apply(kind, args, actor, service_ms=service_ms)
         except Exception:
-            st.audit.flush()
-            session.commit()
+            if commit:          # else the caller rolls back, dropping its earlier flushed writes too
+                st.audit.flush()
+                session.commit()
             raise
         if not repeat:
             seq = (session.scalar(select(func.max(Operation.seq)).where(Operation.booklet_id == booklet.id)) or 0) + 1
@@ -190,7 +192,10 @@ def execute(session: Session, booklet: Booklet, kind: str, args: dict, actor: st
                 if document := booklet_document(session, booklet.id):
                     enqueue(session, document)
         st.audit.flush()
-        session.commit()
+        if commit:
+            session.commit()
+        else:
+            session.flush()
         return st, result
 
 

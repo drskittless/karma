@@ -33,6 +33,8 @@ def enqueue(s, document: Document) -> None:
     else:
         if job is None:
             s.add(DocumentJob(document_id=document.id))
+        else:
+            job.attempts = 0  # new work (a rescan, "Process again") gets its own three tries
         document.status, document.message = "queued", ""
 
 

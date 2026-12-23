@@ -840,6 +840,39 @@ def test_busy_reader_retries_are_bounded_and_keep_read_pages(client, H, settings
     assert job_state(off, pk) == (None, "processed", 4)
 
 
+@pytest.mark.parametrize("request_again", ["rescan", "process"])
+def test_new_work_on_a_waiting_job_gets_a_new_retry_budget(client, H, settings, monkeypatch, request_again):
+    off, pk = queued_booklet(client, H, settings)
+
+    def fails(*_):
+        raise RuntimeError("synthetic failure")
+
+    monkeypatch.setattr(processing, "process_document", fails)
+    q = off.state.jobs
+    for _ in range(MAX_ATTEMPTS - 1):
+        assert q.run_one() is True
+    assert job_state(off, pk)[0] == (MAX_ATTEMPTS - 1, False, False)
+    with off.state.sessions() as s:
+        d = s.get(Document, pk)
+        bid, doc_id = d.booklet_pk, d.doc_id
+    scan = client.get(f"/api/booklets/{bid}", headers=H["teacher"]).json()["pages"][1]["sha256"]
+    png = client.get(f"/api/files/{scan}", headers=H["teacher"]).content
+    with TestClient(off) as c:
+        if request_again == "rescan":
+            r = c.post(f"/api/booklets/{bid}/pages/2/rescan", data={"reason": "skewed scan"},
+                       files={"file": ("p.png", png)}, headers=H["scanner"])
+        else:
+            r = c.post(f"/api/documents/{doc_id}/process", headers=H["scanner"])
+    assert r.status_code == 200, r.text
+    assert job_state(off, pk)[0] == (0, False, False)
+    for _ in range(MAX_ATTEMPTS - 1):
+        assert q.run_one() is True
+        assert job_state(off, pk)[1] == "queued"
+    assert q.run_one() is True
+    assert job_state(off, pk)[:2] == (None, "failed")
+    assert q.run_one() is False
+
+
 def test_no_write_transaction_during_reading_or_between_majority_pages(client, H, settings, monkeypatch):
     off, pk = queued_booklet(client, H, settings)
     reads = []

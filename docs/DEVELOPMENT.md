@@ -23,13 +23,15 @@
 | `KARMA_MATHS_MIN_CONF` | 0.99 | Mean token probability gate for confident drafts (0-1) |
 | `KARMA_MATHS_MIN_TOKEN` | 0.90 | Per-token gate (0-1) |
 | `KARMA_HWR_THREADS` | min(6, CPUs) | CPU threads per reading model |
-| `KARMA_JOB_MODE` | `process` | Background processing (`thread` is a compatibility alias), `inline` (tests) or `off`. Documents are read in a worker process; auto-marking runs on a thread in the API (also in `process` mode), so a reading model used by both is loaded twice and memory use can double. Stopping the server does not use one of a job's three attempts; a worker crash does |
+| `KARMA_JOB_MODE` | `process` | Background processing (`thread` is a compatibility alias), `inline` (tests) or `off`. Documents are read in a worker process; auto-marking runs on a thread in the API (also in `process` mode), so a reading model used by both is loaded twice and memory use can double. Stopping the server does not use one of a job's three attempts; a worker crash does. See the memory note below |
 | `KARMA_AUTO_MARKER` | `fake` | Marker for exams with auto-mark on: `fake` (refers everything) or `real` (local models). Any other value stops start-up. `real` is off by default because its accuracy is uncalibrated |
 | `KARMA_ALLOWED_ORIGINS` | `http://127.0.0.1:5173,http://localhost:5173` | CORS origins |
 | `KARMA_PYTHON` | (unset) | Interpreter used by `start_karma.ps1` |
 | `KARMA_TEXTELLER_BATCH` | 1 | Crops the TexTeller maths reader decodes together |
 | `KARMA_RUN_MODELS` | (unset) | `1` enables the tests in `research/tests` that load real models (no effect on `tests/`) |
 | `KARMA_UPDATE_GOLDEN` | (unset) | `1` regenerates `tests/golden/`; review the diff before committing |
+
+Memory, measured on Windows with PP-OCRv5 and TexTeller on synthetic typed pages: about 2.7 GB once the worker has read a maths booklet, and about 5 GB once the API has loaded the models too (`KARMA_AUTO_MARKER=real`, or reading a single answer). It levelled off over four booklets. On an 8 GB laptop, close other programs, keep `KARMA_AUTO_MARKER=fake`, or set `KARMA_MATHS_MODEL` empty to run without the maths reader. An 8 GB machine has not been tested.
 
 ## Run
 
