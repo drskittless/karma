@@ -31,27 +31,48 @@ export default function MarkingPage() {
   const referralFilter = useRef<HTMLInputElement>(null);
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   const drafts = useRef<Drafts>(new Map()); // unconfirmed transcriptions by region id
+  const version = useRef(0);   // bumped when a load or action starts or shows state: a poll it overtook is dropped
+  const show = useCallback((w: Workspace) => { version.current++; setWs(w); }, []);
 
   const load = useCallback(async () => {
+    version.current++;
     try {
       const w = await api.workspace(id);
-      setWs(w);
+      show(w);
       setQid((cur) => cur ?? w.scheme.questions[0]?.id ?? null);
       setSugs(await api.suggestions(id));
     } catch (e) { setError((e as Error).message); }
-  }, [id]);
+  }, [id, show]);
   const booklet = useDocument(ws?.booklet.document?.doc_id);
   useEffect(() => { load(); api.health().then((h) => setHwr(h.machine_reading !== "off")).catch(() => {}); }, [load]);
 
   const act = async (f: () => Promise<Workspace>) => {
     setError(null);
-    try { setWs(await f()); setSaved(new Date().toLocaleTimeString()); setSugs(await api.suggestions(id)); }
+    version.current++;
+    try { show(await f()); setSaved(new Date().toLocaleTimeString()); setSugs(await api.suggestions(id)); }
     catch (e) {
       const err = e as Error & { status?: number };
       setError(err.status === 409 ? `${err.message} — reloaded the latest version.` : err.message);
       await load();
     }
   };
+
+  const polling = !!ws?.automation.marking.length;   // follow background auto-marking until nothing is left
+  useEffect(() => {
+    if (!polling) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      const seen = version.current;
+      try {
+        const w = await api.workspace(id);
+        if (!stopped && seen === version.current) setWs((cur) => (JSON.stringify(cur) === JSON.stringify(w) ? cur : w));
+      } catch { /* try again next time; the teacher's own errors stay on screen */ }
+      if (!stopped) timer = setTimeout(poll, 2000);
+    };
+    timer = setTimeout(poll, 2000);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [id, polling]);
 
   useEffect(() => {                                  // keyboard shortcuts (ignored while typing)
     const h = (e: KeyboardEvent) => keyRef.current(e);
@@ -128,7 +149,7 @@ export default function MarkingPage() {
 
   const drawn = (page: Page, b: DrawnBox) => {
     setDraw(false);
-    act(() => api.addRegion(id, { page_no: page.page_no, revision: page.revision, ...b, question_id: q.id, option_id: drawOption, expected_revision: ws.revisions[q.id] }));
+    act(() => api.addRegion(id, { page_no: page.page_no, revision: page.revision, view_sha: page.view_sha ?? page.sha256, ...b, question_id: q.id, option_id: drawOption, expected_revision: ws.revisions[q.id] }));
   };
   const signoff = async () => {
     if (!confirm("Finalise and submit this evaluation? The server recalculates the total from your decisions; the administrator then publishes it.")) return;
@@ -245,8 +266,9 @@ export default function MarkingPage() {
           <div className="mb-3 flex flex-wrap gap-1">
             {queue.map((x) => {
               const st = ws.result.questions[x.id].state;
-              return <button key={x.id} aria-current={x.id === q.id ? "true" : undefined} onClick={() => selectQuestion(x.id)}
-                className={`rounded border px-2 py-1 text-xs font-medium ${x.id === q.id ? "border-indigo-600 ring-2 ring-indigo-200" : "border-slate-200"} ${STATE_STYLE[st]}`}>{x.id}</button>;
+              const marking = ws.automation.marking.includes(x.id);
+              return <button key={x.id} aria-current={x.id === q.id ? "true" : undefined} aria-label={marking ? `${x.id}, marking` : undefined} onClick={() => selectQuestion(x.id)}
+                className={`rounded border px-2 py-1 text-xs font-medium ${x.id === q.id ? "border-indigo-600 ring-2 ring-indigo-200" : "border-slate-200"} ${STATE_STYLE[st]}`}>{x.id}{marking ? " …" : ""}</button>;
             })}
           </div>
           <div className="min-h-0 flex-1 space-y-3 overflow-auto text-sm">
@@ -275,6 +297,7 @@ export default function MarkingPage() {
 
         {/* Right: evaluation */}
         <section className="max-h-[85vh] min-h-[480px] overflow-auto xl:max-h-none xl:min-h-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
+          {ws.automation.marking.includes(q.id) && <p role="status" className="mb-3 rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-sm text-indigo-950">Marking… you can still mark it yourself.</p>}
           {evidence && (
             <details key={q.id} className="mb-3 rounded-lg border border-indigo-200 bg-indigo-50 p-2 text-sm text-indigo-950">
               <summary className="cursor-pointer font-semibold">{isFullyAuto(q) ? "AI-marked" : ws.result.questions[q.id].state === "marked" ? "AI decisions on some steps" : "AI decisions"}</summary>

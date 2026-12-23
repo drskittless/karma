@@ -82,6 +82,8 @@ Router column is the module in `karma_web/routers/` that holds the handler. Clos
 | GET | `/api/exams/{eid}/stats` | results | view_stats | yes |
 
 Notes
+- `POST /api/booklets/{bid}/regions` takes an optional `view_sha` (64 lowercase hex characters): the page image the screen showed. If the page now shows another one, the answer is 409 and nothing is written. A question whose page turns after its region was drawn, while auto-marking is waiting or running, is referred.
+- Auto-marking: region and suggestion-accept requests return once the region is committed. Every workspace response carries `automation.marking`, the sorted question ids waiting or being marked for that booklet (empty after a restart); clients poll the workspace while it is non-empty. `GET /api/health` (`capabilities.auto_marker`) and `GET /api/settings` (`auto_marker`) report `fake` or `real`.
 - `GET /api/admin/readers` (reader diagnostics), `GET /api/schemes/{sid}` and `POST .../pages/{page_no}/withdraw` have no UI caller; they are kept deliberately.
 - Machine drafts (`auto-score`, `ai-evaluate`) run only where the exam's AI suggestions setting is on (admin, written authorisation, off by default). `machine-review`, `machine-scores/{mid}/decide` and `approve-confident` also return 409 when the exam's AI is off (`_ai_exam` in `routers/machine.py`); `proposals` returns 403 (`Hidden`) instead.
 - Errors: 401 not signed in, 403 permission or assignment, 404 missing, 409 state conflict (closed exam, revision mismatch), 413/415/422 upload and validation, 503 a local reader is unavailable or busy (`ReadingUnavailable`, `karma_web/errors.py`).

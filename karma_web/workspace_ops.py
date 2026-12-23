@@ -7,12 +7,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from karma.marking.workspace import AUTO_MARK_ACTOR
-from karma_web import autoscore
+from karma_web import processing
 from karma_web.db import Region, RegionSuggestion
 from karma_web.state import BookletState, WRITE_LOCK, audited, execute, load
 
 
-def create_region(s, st, u, page_no, revision, box, qid, oid, op_id, expected_revision, action, **extra):
+def create_region(s, st, u, page_no, revision, box, qid, oid, op_id, expected_revision, action, view_sha=None,
+                  **extra):
     x, y, w, h = box
     if x + w > 1.0001 or y + h > 1.0001:
         raise HTTPException(422, "region extends beyond the page")
@@ -31,11 +32,16 @@ def create_region(s, st, u, page_no, revision, box, qid, oid, op_id, expected_re
             if r is None:
                 raise HTTPException(409, "op_id was already used")
             return r
+        page = next(p for p in st.capture.current() if (p.page_no, p.revision) == (page_no, revision))
+        shown = processing.shown_sha(page, processing.page_views(s, st.booklet.id).get((page_no, revision)))
+        if view_sha is not None and view_sha != shown:
+            raise HTTPException(409, "this page was turned since your screen loaded: check it and draw the region again")
         st, _ = execute(s, st.booklet, "ws_attempt", {
             "op_id": op_id, "question_id": qid, "option_id": oid,
             "evidence": [[st.booklet.booklet_id, page_no, revision]],
             "expected_revision": expected_revision}, u.username)
         invalidate_auto_marks(s, st, qid)
+        queued_revision = load(s, st.booklet).ws.revision(qid)    # a later teacher action drops the queued answer
         with audited(s) as log:
             r = Region(booklet_id=st.booklet.id, page_no=page_no, revision=revision, x=x, y=y, w=w, h=h,
                        question_id=qid, option_id=oid, created_by=u.username)
@@ -47,7 +53,7 @@ def create_region(s, st, u, page_no, revision, box, qid, oid, op_id, expected_re
                        revision=r.revision, question_id=r.question_id, option_id=r.option_id,
                        box=[r.x, r.y, r.w, r.h], **extra)
     if st.exam.auto_mark and action in ("region_drawn", "region_accepted_from_suggestion"):
-        autoscore.mark_confirmed_region(s, st.booklet, r.id)
+        s.info["marking"].submit(st.booklet.id, qid, r.id, queued_revision, shown)  # returns at once in thread mode
     return r
 
 

@@ -15,11 +15,12 @@ export default function PageViewer({ pages, regions, activeQuestion, drawEnabled
 }) {
   const [idx, setIdx] = useState(0);
   const [zoom, setZoom] = useState(1);
-  const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number; on: string } | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const page = pages[Math.min(idx, pages.length - 1)];
   // the orientation-corrected working copy when processing rotated the scan (regions use the same frame)
   const url = useFileUrl(page?.view_sha ?? page?.sha256);
+  const shown = `${page?.page_no}:${page?.revision}:${page?.view_sha ?? page?.sha256}`;   // a drag holds only on this
   useEffect(() => { if (page) onPageChange?.(page); }, [page?.page_no, page?.revision]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (goto != null) { const i = pages.findIndex((p) => p.page_no === goto); if (i >= 0) setIdx(i); } }, [goto]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!page) return <p className="text-sm text-slate-500">No pages.</p>;
@@ -28,13 +29,13 @@ export default function PageViewer({ pages, regions, activeQuestion, drawEnabled
     const r = box.current!.getBoundingClientRect();
     return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
   };
-  const down = (e: PointerEvent) => { if (!drawEnabled) return; const p = rel(e); setDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y }); (e.target as Element).setPointerCapture(e.pointerId); };
-  const move = (e: PointerEvent) => { if (drag) { const p = rel(e); setDrag({ ...drag, x1: p.x, y1: p.y }); } };
+  const down = (e: PointerEvent) => { if (!drawEnabled || !url) return; const p = rel(e); setDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y, on: shown }); (e.target as Element).setPointerCapture(e.pointerId); };
+  const move = (e: PointerEvent) => { if (drag?.on === shown) { const p = rel(e); setDrag({ ...drag, x1: p.x, y1: p.y }); } };
   const up = () => {
     if (!drag) return;
     const b = { x: Math.min(drag.x0, drag.x1), y: Math.min(drag.y0, drag.y1), w: Math.abs(drag.x1 - drag.x0), h: Math.abs(drag.y1 - drag.y0) };
     setDrag(null);
-    if (b.w > 0.02 && b.h > 0.01) onDrawn(page, b);
+    if (drag.on === shown && b.w > 0.02 && b.h > 0.01) onDrawn(page, b);
   };
   const onPage = regions.filter((r) => r.page_no === page.page_no && !r.removed);
   const sugOnPage = suggestions.filter((s) => s.page_no === page.page_no && s.revision === page.revision && s.status === "open");
@@ -56,7 +57,7 @@ export default function PageViewer({ pages, regions, activeQuestion, drawEnabled
           <Button tone="secondary" onClick={() => onRotate(page, 270)} aria-label="Rotate left" title="Rotate the working copy left (only before answer regions are drawn on this page)">⟲</Button>
           <Button tone="secondary" onClick={() => onRotate(page, 90)} aria-label="Rotate right" title="Rotate the working copy right (only before answer regions are drawn on this page)">⟳</Button>
         </>}
-        {drawEnabled && <span className="ml-2 text-xs text-indigo-700">Drag on the page to mark the answer region for {activeQuestion}</span>}
+        {drawEnabled && <span className="ml-2 text-xs text-indigo-700">{url ? `Drag on the page to mark the answer region for ${activeQuestion}` : "Loading the page image…"}</span>}
       </div>
       <div className="min-h-0 flex-1 overflow-auto rounded border border-slate-200 bg-slate-100">
         <div ref={box} className={`relative select-none ${drawEnabled ? "cursor-crosshair" : ""}`} style={{ width: `${zoom * 100}%` }}
@@ -78,7 +79,7 @@ export default function PageViewer({ pages, regions, activeQuestion, drawEnabled
               <span className="absolute right-0 top-0 rounded bg-amber-500 px-1 text-xs text-white">{s.question_id}? suggested</span>
             </button>
           ))}
-          {drag && <div className="pointer-events-none absolute border-2 border-dashed border-indigo-700 bg-indigo-400/20"
+          {drag?.on === shown && <div className="pointer-events-none absolute border-2 border-dashed border-indigo-700 bg-indigo-400/20"
             style={{ left: `${Math.min(drag.x0, drag.x1) * 100}%`, top: `${Math.min(drag.y0, drag.y1) * 100}%`, width: `${Math.abs(drag.x1 - drag.x0) * 100}%`, height: `${Math.abs(drag.y1 - drag.y0) * 100}%` }} />}
         </div>
       </div>

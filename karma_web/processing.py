@@ -241,6 +241,11 @@ def auto_score(s: Session, booklet_pk: int) -> dict | None:
         return None
 
 
+def shown_sha(page, view: DocumentPage | None) -> str:
+    """The image the screens show for a page revision: the oriented working copy, or the scan while unprocessed."""
+    return view.view_sha if view else page.image_ref.removeprefix("file:")
+
+
 def rotate_view(s: Session, settings, row: DocumentPage, degrees: int, actor: str) -> None:
     """Rotate the working copy clockwise by `degrees` (90/180/270). The original render is never changed; line
     boxes and question-number markers are transformed into the new frame."""

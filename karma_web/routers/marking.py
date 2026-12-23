@@ -27,7 +27,7 @@ def add_region(bid: int, body: RegionIn, u: Me, s: DB):
     need(u, "mark")
     st = marking_state(s, bid, u)
     create_region(s, st, u, body.page_no, body.revision, (body.x, body.y, body.w, body.h), body.question_id,
-                  body.option_id, body.op_id, body.expected_revision, "region_drawn")
+                  body.option_id, body.op_id, body.expected_revision, "region_drawn", view_sha=body.view_sha)
     return _workspace(s, load(s, st.booklet))
 
 

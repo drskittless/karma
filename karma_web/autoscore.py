@@ -26,6 +26,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import time
 from dataclasses import asdict, fields
 from time import perf_counter_ns
 from uuid import uuid4
@@ -40,17 +41,23 @@ from karma.contracts.scheme_adapter import from_scheme
 from karma.marking.scheme import Scheme, SchemeError
 from karma.marking.workspace import AUTO_MARK_ACTOR
 from karma.scoring import maths
-from karma_web import processing, storage
+from karma_web import processing, reading, storage
 from karma_web.config import Settings
 from karma_web.db import Booklet, Exam, MachineScore, Region, SchemeRow
+from karma_web.marking_service import QuestionService
 from karma_web.state import WRITE_LOCK, execute, load
 
 MODEL_VERSION = "autoscore-1 (pp-ocrv5 lines + m12 maths check)"
 
-marking_service = FakeMarkingService()
+marking_service = FakeMarkingService()             # used when KARMA_AUTO_MARKER is "fake"
+READ_ATTEMPTS = 3                                  # for a busy reader
+BUSY_WAIT_S = 2.0
+MAX_PASSES = 3                                     # evaluations when the answer's context changes meanwhile
+BUSY_REASON = "The answer reader was busy, so this answer was not marked automatically"
+UNAVAILABLE_REASON = "The answer reader is not available, so this answer was not marked automatically"
 
 
-def _auto_context(s, st, region):
+def _auto_context(s, st, region, settings, drawn_view_sha=None):
     qid = region.question_id
     ws = st.ws
     if (not st.exam.auto_mark or st.exam.closed_by or region.removed_by or ws is None
@@ -74,22 +81,30 @@ def _auto_context(s, st, region):
     subject_name = st.exam.subject.strip().lower()
     subject = "maths" if st.exam.reader_kind() == "maths" else "english" if subject_name == "english" else "theory"
     question = next(q for q in st.scheme_row.doc["questions"] if q["id"] == qid)
+    unread = any(key not in views for key in current)
+    if settings.auto_marker == "real":             # a page stored without any text reading is unread too
+        blank = st.capture.confirmed_blanks           # a rescan with writing on it is no longer blank
+        unread = unread or any(views[key].text_source == "none" and not (p.blank_suspected and key[0] in blank)
+                               for key, p in current.items() if key in views)
     return dict(question_id=qid, option_id=region.option_id, region_id=region.id, region_ids=region_ids,
                 evidence=[list(page.key)], box=[region.x, region.y, region.w, region.h],
                 view_sha=view.view_sha if view and view.image_sha == page.checksum else None,
                 scheme_id=st.scheme_row.id, scheme_fingerprint=st.scheme.fingerprint,
                 signed_fingerprint=st.scheme_row.fingerprint, expected_revision=ws.revision(qid),
                 subject=subject, question_text=question.get("title", ""), set_id=st.exam.set_id, multiple=multiple,
-                unread=any(key not in views for key in current))
+                unread=unread, drawn_view_sha=drawn_view_sha,
+                turned=drawn_view_sha not in (None, processing.shown_sha(page, view)))
 
 
-def _review_result(s, scheme, ctx, timing):
+def _review_result(s, scheme, ctx, timing, settings):
     """Return the result for replay and either all step decisions or a teacher referral."""
     result_data = None
     if ctx["multiple"]:
         return None, [], "Answer spans multiple or ambiguous regions"
     if ctx["unread"]:
         return None, [], "A page has not been read yet, so the answer may continue there"
+    if ctx["turned"]:                              # the box no longer fits: never crop or mark it
+        return None, [], "The page was turned after the answer region was drawn: remove the region and draw it again"
     if len(scheme.question(ctx["question_id"]).options) != 1:
         return None, [], "OR question requires teacher review"
     if ctx["signed_fingerprint"] != ctx["scheme_fingerprint"]:
@@ -115,13 +130,22 @@ def _review_result(s, scheme, ctx, timing):
         return None, [], f"Could not prepare answer ({type(exc).__name__})"
     finally:
         s.rollback()                               # no read transaction is held during inference
-    started = perf_counter_ns()
-    try:
-        result = marking_service.mark(req)
-    except Exception as exc:
-        return None, [], f"Marking service failed ({type(exc).__name__})"
-    finally:
-        timing["service_ms"] = (perf_counter_ns() - started) / 1_000_000
+    for attempt in range(1, READ_ATTEMPTS + 1):
+        started = perf_counter_ns()
+        try:                                       # a real service keeps reader errors: a new one every time
+            service = QuestionService(settings) if settings.auto_marker == "real" else marking_service
+            result = service.mark(req)
+            break
+        except reading.ReadingBusy:
+            if attempt == READ_ATTEMPTS:
+                return None, [], BUSY_REASON
+        except reading.ReadingUnavailable:
+            return None, [], UNAVAILABLE_REASON
+        except Exception as exc:
+            return None, [], f"Marking service failed ({type(exc).__name__})"
+        finally:
+            timing["service_ms"] = (perf_counter_ns() - started) / 1_000_000
+        time.sleep(BUSY_WAIT_S)
     try:
         validate_result(req, result)
         if result.route not in ("auto", "teacher"):
@@ -151,28 +175,41 @@ def _review_result(s, scheme, ctx, timing):
     return result_data, [[a.step_id, "award" if a.awarded else "no_award"] for a in result.steps], result.reason
 
 
-def mark_confirmed_region(s, booklet, region_id):
-    """Evaluate outside the write lock; apply the snapshot only if it is still current."""
+def mark_confirmed_region(s, booklet, region_id, revision, settings, view_sha=None):
+    """Evaluate outside the write lock; apply the snapshot only if it is still current. If it changed but the answer
+    can still be auto-marked, evaluate the new one. Any workspace operation on the question since the region was
+    confirmed (`revision`) drops the item, as does its removal. `view_sha` is the page image the box was drawn on:
+    if the page shows another one, the question is referred."""
+    if booklet is None:
+        return
+    pk = booklet.id
     with WRITE_LOCK:
         s.expire_all()
         region = s.get(Region, region_id)
-        if region is None:
+        if region is None or region.booklet_id != pk or (booklet := s.get(Booklet, pk)) is None:
             return
         st = load(s, booklet)
-        if (ctx := _auto_context(s, st, region)) is None:
+        if (ctx := _auto_context(s, st, region, settings, view_sha)) is None or ctx["expected_revision"] != revision:
             return
-    timing = {}
-    result, decisions, reason = _review_result(s, st.scheme, ctx, timing)
-    with WRITE_LOCK:
-        s.rollback()
-        s.expire_all()
-        region = s.get(Region, region_id)
-        if region is None or ctx != _auto_context(s, load(s, booklet), region):
-            return
-        execute(s, booklet, "ws_auto_mark", {
-            **ctx, "op_id": uuid4().hex, "route": "auto" if decisions else "teacher", "reason": reason,
-            "result": result, "decisions": decisions,
-        }, AUTO_MARK_ACTOR, **timing)
+    for _ in range(MAX_PASSES):
+        timing = {}
+        result, decisions, reason = _review_result(s, st.scheme, ctx, timing, settings)
+        with WRITE_LOCK:
+            s.rollback()
+            s.expire_all()
+            region = s.get(Region, region_id)
+            if region is None or region.booklet_id != pk or (booklet := s.get(Booklet, pk)) is None:
+                return
+            st = load(s, booklet)
+            if (latest := _auto_context(s, st, region, settings, view_sha)) is None or latest["expected_revision"] != revision:
+                return
+            if latest == ctx:
+                execute(s, booklet, "ws_auto_mark", {
+                    **ctx, "op_id": uuid4().hex, "route": "auto" if decisions else "teacher", "reason": reason,
+                    "result": result, "decisions": decisions,
+                }, AUTO_MARK_ACTOR, **timing)
+                return
+            ctx = latest
 
 
 def maths_version(model: str) -> str:

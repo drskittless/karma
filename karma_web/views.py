@@ -188,7 +188,7 @@ def _booklet_state(s: Session, st: BookletState) -> dict:
 
     def view(p):
         v = views.get((p.page_no, p.revision))
-        return {"view_sha": v.view_sha if v else p.image_ref.removeprefix("file:"),
+        return {"view_sha": processing.shown_sha(p, v),
                 "rotation": v.rotation if v else 0, "rotation_basis": v.rotation_basis if v else "",
                 "text_source": v.text_source if v else None, "processed": v is not None,
                 "quality_flags": (v.quality or {}).get("flags", []) if v else []}
@@ -243,6 +243,10 @@ def _automation(st: BookletState, result: dict) -> dict:
 
 
 def _workspace(s: Session, st: BookletState) -> dict:
+    marking = s.info["marking"].waiting(st.booklet.id)
+    # Read the queue first: an answer it no longer lists is committed, so reload a state loaded before that commit.
+    if (s.scalar(select(func.max(Operation.seq)).where(Operation.booklet_id == st.booklet.id)) or 0) != st.last_seq:
+        st = load(s, st.booklet)
     ws = st.ws
     regs = s.scalars(select(Region).where(Region.booklet_id == st.booklet.id).order_by(Region.id)).all()
     current = {(p.page_no, p.revision) for p in st.capture.current()}
@@ -269,7 +273,8 @@ def _workspace(s: Session, st: BookletState) -> dict:
             "invalidated": [{"question_id": m.question_id, "option_id": m.option_id, "step_id": m.step_id,
                              "decision": m.decision.value} for m in ws.invalidated],
             "attempted": ws.attempted, "referred": ws.referred, "adjudicated": ws.adjudicated, "not_counted": ws.not_counted, "blank_confirmed": sorted(ws.blank_confirmed),
-            "regions": region_out, "result": result, "automation": _automation(st, result),
+            "regions": region_out, "result": result,
+            "automation": {**_automation(st, result), "marking": marking},
             "auto_mark": st.exam.auto_mark,
             "machine_marks": ("visible as suggestions only; they never change marks" if st.exam.ai_suggestions
                               else "AI suggestions are not enabled for this examination"),

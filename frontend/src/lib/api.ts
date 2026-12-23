@@ -109,7 +109,7 @@ export interface Workspace {
   blank_confirmed: string[]; regions: Region[]; result: Result; machine_marks: string; reference_documents?: RefDocs;
   automation: {
     questions: Record<string, { reason: string; steps: { step_id: string; evidence: string; awarded: string }[] }>;
-    service_ms: number | null; timed_runs: number;
+    service_ms: number | null; timed_runs: number; marking: string[];
   };
   remarks?: Record<string, { text: string; author: string; at: string | null }>; rescan_requests?: RescanRequest[];
 }
@@ -239,7 +239,7 @@ export const api = {
   startMarking: (id: number) => call<BookletState>("POST", `/booklets/${id}/start-marking`),
 
   workspace: (id: number) => call<Workspace>("GET", `/booklets/${id}/workspace`),
-  addRegion: (id: number, b: { page_no: number; revision: number; x: number; y: number; w: number; h: number; question_id: string; option_id: string; expected_revision: number }) =>
+  addRegion: (id: number, b: { page_no: number; revision: number; x: number; y: number; w: number; h: number; question_id: string; option_id: string; expected_revision: number; view_sha?: string }) =>
     call<Workspace>("POST", `/booklets/${id}/regions`, { ...b, op_id: opId() }),
   removeRegion: (rid: number, reason: string) => call<Workspace>("POST", `/regions/${rid}/remove`, { reason }),
   transcribe: (rid: number, text: string) => call<Workspace>("POST", `/regions/${rid}/transcription`, { text }),

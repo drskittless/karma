@@ -48,7 +48,7 @@ def test_opt_in_auto_mark_replay_override_and_rescan(client, H, monkeypatch):
     monkeypatch.setattr(autoscore, "perf_counter_ns", iter((5_000_000, 8_000_000)).__next__)
     inactive = region(client, H, bid, "Q21", "A").json()
     assert inactive["marks"] == []
-    assert inactive["automation"] == {"questions": {}, "service_ms": None, "timed_runs": 0}
+    assert inactive["automation"] == {"questions": {}, "service_ms": None, "timed_runs": 0, "marking": []}
     assert calls == []
     assert _toggle(client, H, e, True).json()["auto_mark"] is True
     response = region(client, H, bid, "Q22", "A", page=2)
@@ -62,7 +62,7 @@ def test_opt_in_auto_mark_replay_override_and_rescan(client, H, monkeypatch):
             {"step_id": "S1", "awarded": "1", "evidence": "Visible work"},
             {"step_id": "S2", "awarded": "1", "evidence": "Visible work"},
         ]}},
-        "service_ms": 3, "timed_runs": 1,
+        "service_ms": 3, "timed_runs": 1, "marking": [],
     }
     assert client.get(f"/api/booklets/{bid}/workspace", headers=H["scanner"]).status_code == 403
     assert calls == ["Q22"]
@@ -88,7 +88,7 @@ def test_opt_in_auto_mark_replay_override_and_rescan(client, H, monkeypatch):
     assert rescan.status_code == 200, rescan.text
     rescanned = ws(client, H, bid)
     assert rescanned["marks"] == []
-    assert rescanned["automation"] == {"questions": {}, "service_ms": 3, "timed_runs": 1}
+    assert rescanned["automation"] == {"questions": {}, "service_ms": 3, "timed_runs": 1, "marking": []}
     assert calls == ["Q22"]
 
 

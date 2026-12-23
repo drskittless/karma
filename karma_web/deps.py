@@ -16,6 +16,7 @@ from karma_web.state import BookletState, ExamClosed, load
 
 def get_db(request: Request):
     s = request.app.state.sessions()
+    s.info["marking"] = request.app.state.marking          # for create_region and the workspace payload
     try:
         yield s
     finally:

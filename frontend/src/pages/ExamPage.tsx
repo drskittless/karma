@@ -213,7 +213,7 @@ function ExamSettings({ exam, run }: { exam: Exam; run: (f: () => Promise<unknow
           Auto-mark confirmed answer regions
         </label>
         <p id="auto-mark-help" className="mt-1 text-xs text-indigo-900">
-          Eligible decisions can enter the marks directly. The current test service refers unscripted answers to the teacher.
+          Only answers the marker is sure about get marks; everything else goes to the teacher.
           Teachers can override automatic decisions and still sign off every booklet.
         </p>
       </div>

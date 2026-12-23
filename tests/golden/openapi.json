@@ -960,6 +960,18 @@
       "title": "Revision",
       "type": "integer"
      },
+     "view_sha": {
+      "anyOf": [
+       {
+        "pattern": "^[0-9a-f]{64}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "View Sha"
+     },
      "w": {
       "exclusiveMinimum": 0.0,
       "maximum": 1.0,

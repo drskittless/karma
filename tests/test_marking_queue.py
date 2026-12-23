@@ -1,0 +1,508 @@
+"""Background auto-marking and the choice of marker (issue #20). Fakes only; no real models."""
+import threading
+from dataclasses import replace
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+
+from karma.contracts.fake import FakeMarkingService
+from karma.marking.workspace import AUTO_MARK_ACTOR
+from karma_web import autoscore, demo, processing, reading
+from karma_web.api import create_app
+from karma_web.config import Settings
+from karma_web.db import AuditRow, Booklet, DocumentPage, Exam, Operation, Region
+from karma_web.marking_queue import MarkingQueue
+from karma_web.state import WRITE_LOCK
+from tests.test_auto_mark import _result, _toggle
+from tests.test_web_api import H, client, h, ready_booklet, region, settings, signoff, step, upload_booklet, ws  # noqa: F401
+
+
+class Marker:
+    """Scripted service: can hold inside mark() until released, raise given errors first, or run a hook."""
+
+    def __init__(self, *errors, hold=False, hook=None):
+        self.errors, self.hook, self.calls = list(errors), hook, []
+        self.started, self.release = threading.Event(), threading.Event()
+        if not hold:
+            self.release.set()
+
+    def mark(self, req):
+        assert not WRITE_LOCK._is_owned()
+        self.calls.append(req.question_id)
+        self.started.set()
+        assert self.release.wait(10)
+        if self.errors:
+            raise self.errors.pop(0)
+        if self.hook:
+            self.hook()
+        return FakeMarkingService({"Q22": _result()}).mark(req)
+
+
+@pytest.fixture(autouse=True)
+def no_waits(monkeypatch):
+    monkeypatch.setattr(autoscore, "BUSY_WAIT_S", 0, raising=False)
+
+
+@pytest.fixture
+def use(client, settings):
+    """Replace the app's queue with one using other settings; every worker is stopped afterwards."""
+    queues, markers = [], []
+
+    def make(marker=None, **changes):
+        q = client.app.state.marking = MarkingQueue(client.app.state.sessions, replace(settings, **changes))
+        queues.append(q)
+        if marker:
+            markers.append(marker)
+        return q
+
+    yield make
+    for m in markers:
+        m.release.set()
+    for q in queues:
+        q.close()
+
+
+def booklet(client, H, enabled=True):
+    e, b = ready_booklet(client, H)
+    assert _toggle(client, H, e, enabled).status_code == 200
+    with client.app.state.sessions() as s:     # the synthetic scans are images only and the reader is off here
+        for page in s.scalars(select(DocumentPage)):
+            page.text_source = "pdf_text"
+        s.commit()
+    return e, b["id"]
+
+
+def draw(client, H, bid, q="Q22", page=2):
+    r = region(client, H, bid, q, "A", page=page)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def auto_ops(client):
+    with client.app.state.sessions() as s:
+        return s.scalars(select(Operation).where(Operation.kind == "ws_auto_mark")).all()
+
+
+def page_source(client, page_no, source):
+    with client.app.state.sessions() as s:
+        s.scalar(select(DocumentPage).where(DocumentPage.page_no == page_no)).text_source = source
+        s.commit()
+
+
+def real(monkeypatch, marker):
+    built = []
+
+    def build(settings):
+        built.append(settings.auto_marker)
+        return marker
+
+    monkeypatch.setattr(autoscore, "QuestionService", build)
+    return built
+
+
+def test_setting_is_validated_and_reported(client, H, monkeypatch, settings):
+    monkeypatch.delenv("KARMA_AUTO_MARKER", raising=False)
+    assert Settings().auto_marker == "fake"
+    monkeypatch.setenv("KARMA_AUTO_MARKER", "Real ")
+    with pytest.raises(ValueError, match="KARMA_AUTO_MARKER"):
+        Settings()
+    assert client.get("/api/health").json()["capabilities"]["auto_marker"] == "fake"
+    assert client.get("/api/settings", headers=H["admin"]).json()["auto_marker"] == "fake"
+
+
+def test_default_marker_never_builds_the_real_service(client, H, monkeypatch):
+    built = real(monkeypatch, Marker())
+    fake = Marker()
+    monkeypatch.setattr(autoscore, "marking_service", fake)
+    _, bid = booklet(client, H)
+    w = draw(client, H, bid)
+    assert fake.calls == ["Q22"] and built == []
+    assert w["automation"]["marking"] == [] and w["marks"]
+
+
+def test_thread_mode_returns_before_marking_then_shows_the_mark(client, H, monkeypatch, use):
+    marker = Marker(hold=True)
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    _, bid = booklet(client, H)
+    q = use(marker, job_mode="thread")
+    w = draw(client, H, bid)
+    assert w["automation"]["marking"] == ["Q22"] and w["marks"] == []
+    assert marker.started.wait(10)
+    assert ws(client, H, bid)["automation"]["marking"] == ["Q22"]
+    q.submit(bid, "Q22", w["regions"][0]["id"], w["revisions"]["Q22"])   # the same region is not queued twice
+    marker.release.set()
+    q.close()
+    w = ws(client, H, bid)
+    assert w["automation"]["marking"] == [] and {m["examiner"] for m in w["marks"]} == {AUTO_MARK_ACTOR}
+    assert marker.calls == ["Q22"]
+
+
+def test_workspace_never_loses_a_result_that_lands_while_it_is_built(client, H, monkeypatch, use):
+    """The route loads its state, the worker then finishes: the payload must not say 'idle' without the mark."""
+    marker = Marker(hold=True)
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    _, bid = booklet(client, H)
+    q = use(marker, job_mode="thread")
+    draw(client, H, bid)
+    waiting = q.waiting
+
+    def finish_first(booklet_pk):
+        marker.release.set()
+        q.close()
+        return waiting(booklet_pk)
+
+    monkeypatch.setattr(q, "waiting", finish_first)
+    w = ws(client, H, bid)
+    assert w["automation"]["marking"] == [] and w["marks"]
+
+
+def test_teacher_mark_during_inference_wins(client, H, monkeypatch, use):
+    marker = Marker(hold=True)
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    _, bid = booklet(client, H)
+    q = use(marker, job_mode="thread")
+    draw(client, H, bid)
+    assert marker.started.wait(10)
+    assert step(client, H, bid, "Q22", "A", "S1", "no_award").status_code == 200
+    marker.release.set()
+    q.close()
+    assert [m["examiner"] for m in ws(client, H, bid)["marks"]] == ["teacher"]
+    assert auto_ops(client) == []
+
+
+def test_off_mode_and_exam_switch_off_queue_nothing(client, H, monkeypatch, use):
+    marker = Marker()
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    e, bid = booklet(client, H, enabled=False)
+    q = use(job_mode="thread")
+    assert draw(client, H, bid)["automation"]["marking"] == []
+    q.close()
+    assert _toggle(client, H, e, True).status_code == 200
+    use(job_mode="off")
+    w = draw(client, H, bid, "Q21", page=1)
+    assert w["automation"]["marking"] == [] and marker.calls == [] and auto_ops(client) == []
+
+
+def test_real_busy_twice_then_marks_with_a_fresh_service_each_time(client, H, monkeypatch, use):
+    marker = Marker(reading.ReadingBusy("x"), reading.ReadingBusy("x"))
+    built = real(monkeypatch, marker)
+    _, bid = booklet(client, H)
+    use(auto_marker="real")
+    w = draw(client, H, bid)
+    assert built == ["real"] * 3 and w["marks"] and w["referred"] == {}
+
+
+@pytest.mark.parametrize("error, attempts, reason", [
+    (reading.ReadingBusy("secret/path"), 3, "reader was busy"),
+    (reading.ReadingUnavailable("secret/path"), 1, "reader is not available"),
+    (reading.ReadingTimedOut("secret/path"), 1, "reader is not available"),
+])
+def test_reader_errors_refer_with_a_plain_reason(client, H, monkeypatch, use, error, attempts, reason):
+    marker = Marker(*[error] * 3)
+    built = real(monkeypatch, marker)
+    _, bid = booklet(client, H)
+    use(auto_marker="real")
+    w = draw(client, H, bid)
+    assert len(built) == attempts
+    assert reason in w["referred"]["Q22"] and "secret" not in w["referred"]["Q22"] and w["marks"] == []
+
+
+def test_page_without_text_blocks_real_mode_only_unless_confirmed_blank(client, H, monkeypatch, use):
+    real(monkeypatch, Marker())
+    monkeypatch.setattr(autoscore, "marking_service", Marker())
+    _, bid = booklet(client, H)
+    page_source(client, 3, "none")                                  # page 3 is confirmed blank
+    page_source(client, 4, "none")
+    assert draw(client, H, bid)["marks"]                            # fake mode keeps today's rule
+    use(auto_marker="real")
+    assert "not been read" in draw(client, H, bid, "Q21", page=1)["referred"]["Q21"]
+
+
+def test_confirmed_blank_page_does_not_block_real_mode(client, H, monkeypatch, use):
+    real(monkeypatch, Marker())
+    _, bid = booklet(client, H)
+    page_source(client, 3, "none")
+    use(auto_marker="real")
+    assert draw(client, H, bid)["marks"]
+
+
+def test_unread_rescan_of_a_confirmed_blank_page_blocks_real_mode(client, H, monkeypatch, use):
+    real(monkeypatch, Marker())
+    _, bid = booklet(client, H)
+    rescan = client.post(f"/api/booklets/{bid}/pages/3/rescan", data={"reason": "writing was missed"},
+                         files={"file": ("p.pdf", demo.booklet_pdf("BK0001", pages=1, seed=7))},
+                         headers=H["scanner"])
+    assert rescan.status_code == 200, rescan.text
+    assert client.post(f"/api/booklets/{bid}/release", headers=H["scanner"]).status_code == 200
+    use(auto_marker="real")
+    w = draw(client, H, bid)
+    assert w["marks"] == [] and "not been read" in w["referred"]["Q22"]
+
+
+def test_page_read_during_evaluation_is_evaluated_again(client, H, monkeypatch, use):
+    marker = Marker()
+    real(monkeypatch, marker)
+    review = autoscore._review_result
+
+    def read_meanwhile(*args):
+        out = review(*args)
+        page_source(client, 4, "pdf_text")
+        return out
+
+    monkeypatch.setattr(autoscore, "_review_result", read_meanwhile)
+    _, bid = booklet(client, H)
+    page_source(client, 4, "none")
+    use(auto_marker="real")
+    w = draw(client, H, bid)
+    assert w["referred"] == {} and w["marks"] and marker.calls == ["Q22"] and len(auto_ops(client)) == 1
+
+
+def test_a_context_that_keeps_changing_is_left_to_the_teacher(client, H, monkeypatch):
+    def change_subject():
+        with client.app.state.sessions() as s:
+            e = s.scalar(select(Exam))
+            e.subject = "history" if e.subject == "english" else "english"
+            s.commit()
+
+    marker = Marker(hook=change_subject)
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    _, bid = booklet(client, H)
+    w = draw(client, H, bid)
+    assert marker.calls == ["Q22"] * 3
+    assert w["marks"] == [] and w["referred"] == {} and auto_ops(client) == []
+
+
+def test_a_failing_item_does_not_stop_the_worker(client, H, monkeypatch, use):
+    marker = Marker()
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    mark, gate = autoscore.mark_confirmed_region, threading.Event()
+    seen = []
+
+    def first_fails(*args):
+        seen.append(args[2])
+        assert gate.wait(10)
+        if len(seen) == 1:
+            raise RuntimeError("synthetic failure")
+        return mark(*args)
+
+    monkeypatch.setattr(autoscore, "mark_confirmed_region", first_fails)
+    _, bid = booklet(client, H)
+    q = use(job_mode="thread")
+    try:
+        draw(client, H, bid)
+        assert draw(client, H, bid, "Q21", page=1)["automation"]["marking"] == ["Q21", "Q22"]
+    finally:
+        gate.set()
+    q.close()
+    w = ws(client, H, bid)
+    assert w["automation"]["marking"] == [] and list(w["referred"]) == ["Q21"] and len(seen) == 2
+
+
+def test_restart_drops_the_queue_and_leaves_the_question_pending(client, H, monkeypatch, use, settings):
+    marker = Marker(hold=True)
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    _, bid = booklet(client, H)
+    use(marker, job_mode="thread")
+    draw(client, H, bid)
+    assert marker.started.wait(10)
+    second = TestClient(create_app(settings))
+    w = ws(second, {"teacher": h(second, "teacher")}, bid)
+    assert w["automation"]["marking"] == [] and w["result"]["questions"]["Q22"]["state"] == "pending"
+    assert marker.calls == ["Q22"]
+
+
+def test_reads_replay_without_calling_any_marker(client, H, monkeypatch):
+    monkeypatch.setattr(autoscore, "marking_service", FakeMarkingService({"Q22": _result()}))
+    _, bid = booklet(client, H)
+    draw(client, H, bid, "Q21", page=1)
+    draw(client, H, bid)
+    with client.app.state.sessions() as s:                          # finish Q21 so the booklet can be signed off
+        assert s.scalar(select(Operation).where(Operation.kind == "ws_auto_mark")) is not None
+    w = ws(client, H, bid)
+    assert client.post(f"/api/booklets/{bid}/questions/Q21/resolve", headers=H["teacher"], json={
+        "op_id": "resolve-synthetic", "expected_revision": w["revisions"]["Q21"], "note": "Checked"}).status_code == 200
+    for s in ("A1", "A2", "A3"):
+        assert step(client, H, bid, "Q21", "A", s, "award").status_code == 200
+
+    def forbidden(*args):
+        raise AssertionError("replay must not call a marker")
+
+    monkeypatch.setattr(autoscore.marking_service, "mark", forbidden)
+    monkeypatch.setattr(autoscore, "QuestionService", forbidden)
+    assert ws(client, H, bid)["marks"]
+    assert signoff(client, H, bid).status_code == 200
+    assert client.get(f"/api/booklets/{bid}/report", headers=H["teacher"]).status_code == 200
+    assert client.get("/api/audit", headers=H["admin"]).json()["verified"] is True
+
+
+def hold_items(monkeypatch):
+    """Keep queued answers waiting until the returned event is set."""
+    mark, gate = autoscore.mark_confirmed_region, threading.Event()
+
+    def held(*args):
+        assert gate.wait(10)
+        return mark(*args)
+
+    monkeypatch.setattr(autoscore, "mark_confirmed_region", held)
+    return gate
+
+
+def flag_and_resolve(client, H, bid):
+    for action, body in (("refer", {"reason": "Look again"}), ("resolve", {"note": "Checked"})):
+        r = client.post(f"/api/booklets/{bid}/questions/Q22/{action}", headers=H["teacher"], json={
+            "op_id": f"{action}-synthetic", "expected_revision": ws(client, H, bid)["revisions"]["Q22"], **body})
+        assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("when", ["waiting", "reading"])
+def test_a_flag_resolved_meanwhile_drops_the_queued_answer(client, H, monkeypatch, use, when):
+    marker = Marker(hold=when == "reading")
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    gate = hold_items(monkeypatch)
+    if when == "reading":
+        gate.set()
+    _, bid = booklet(client, H)
+    q = use(marker, job_mode="thread")
+    try:
+        draw(client, H, bid)
+        assert when == "waiting" or marker.started.wait(10)
+        flag_and_resolve(client, H, bid)
+    finally:
+        gate.set()
+        marker.release.set()
+    q.close()
+    assert auto_ops(client) == [] and ws(client, H, bid)["marks"] == []
+    assert marker.calls == ([] if when == "waiting" else ["Q22"])
+
+
+def test_two_regions_drawn_quickly_refer_the_question(client, H, monkeypatch, use):
+    monkeypatch.setattr(autoscore, "marking_service", Marker())
+    gate = hold_items(monkeypatch)
+    _, bid = booklet(client, H)
+    q = use(job_mode="thread")
+    try:
+        draw(client, H, bid)
+        draw(client, H, bid)
+    finally:
+        gate.set()
+    q.close()
+    assert "multiple" in ws(client, H, bid)["referred"]["Q22"] and len(auto_ops(client)) == 1
+
+
+def test_a_region_of_another_or_missing_booklet_is_not_marked(client, H, monkeypatch, settings):
+    monkeypatch.setattr(autoscore, "marking_service", Marker())
+    e, b = ready_booklet(client, H)
+    rid = draw(client, H, b["id"])["regions"][0]["id"]              # auto-mark still off
+    other = upload_booklet(client, H, e["id"], "BK0002")["id"]
+    client.post(f"/api/booklets/{other}/pages/3/blank", headers=H["scanner"])
+    assert client.post(f"/api/booklets/{other}/release", headers=H["scanner"]).status_code == 200
+    assert client.post(f"/api/booklets/{other}/start-marking", headers=H["teacher"]).status_code == 200
+    assert _toggle(client, H, e, True).status_code == 200
+    with client.app.state.sessions() as s:
+        autoscore.mark_confirmed_region(s, s.get(Booklet, other), rid, 0, settings)
+        autoscore.mark_confirmed_region(s, None, rid, 0, settings)
+    assert auto_ops(client) == []
+
+
+# A box is drawn on the image the screen shows. If the page is turned afterwards, the box no longer fits it.
+
+def shown(client, H, bid, page_no=2):
+    pages = client.get(f"/api/booklets/{bid}", headers=H["teacher"]).json()["pages"]
+    return next(p["view_sha"] for p in pages if p["page_no"] == page_no and p["current"])
+
+
+def turn(client, settings, degrees=180, page_no=2):
+    with client.app.state.sessions() as s:
+        row = s.scalar(select(DocumentPage).where(DocumentPage.page_no == page_no))
+        processing.rotate_view(s, settings, row, degrees, "synthetic")
+        s.commit()
+
+
+def unprocess(client, page_no=2):
+    """Take the page back to "not processed yet". Returns the step that processes it, turning it by `degrees`."""
+    with client.app.state.sessions() as s:
+        row = s.scalar(select(DocumentPage).where(DocumentPage.page_no == page_no))
+        saved = {c.key: getattr(row, c.key) for c in DocumentPage.__table__.columns}
+        s.delete(row)
+        s.commit()
+
+    def process(settings, degrees=0):
+        with client.app.state.sessions() as s:
+            s.add(DocumentPage(**saved))
+            s.commit()
+        if degrees:
+            turn(client, settings, degrees, page_no)
+
+    return process
+
+
+def assert_referred_as_turned(client, H, bid):
+    w = ws(client, H, bid)
+    assert w["marks"] == [] and "page was turned" in w["referred"]["Q22"]
+    [op] = auto_ops(client)
+    assert op.args["route"] == "teacher" and op.args["result"] is None and op.args["decisions"] == []
+
+
+@pytest.mark.parametrize("degrees", [180, 0])
+def test_a_page_processed_while_the_answer_waits(client, H, monkeypatch, use, settings, degrees):
+    marker = Marker()
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    gate = hold_items(monkeypatch)
+    _, bid = booklet(client, H)
+    process = unprocess(client)
+    q = use(job_mode="thread")
+    try:
+        draw(client, H, bid)
+        process(settings, degrees)
+    finally:
+        gate.set()
+    q.close()
+    if degrees:
+        assert marker.calls == []
+        assert_referred_as_turned(client, H, bid)
+    else:                                                           # same image as drawn on: marked normally
+        assert marker.calls == ["Q22"] and ws(client, H, bid)["marks"]
+
+
+def test_a_page_still_unread_keeps_that_reason(client, H, monkeypatch):
+    monkeypatch.setattr(autoscore, "marking_service", Marker())
+    _, bid = booklet(client, H)
+    unprocess(client)
+    assert "not been read" in draw(client, H, bid)["referred"]["Q22"]
+
+
+def test_a_page_turned_during_inference_is_referred_not_marked_again(client, H, monkeypatch, settings):
+    marker = Marker(hook=lambda: len(marker.calls) == 1 and turn(client, settings))   # turned once
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    _, bid = booklet(client, H)
+    draw(client, H, bid)
+    assert marker.calls == ["Q22"]
+    assert_referred_as_turned(client, H, bid)
+
+
+def written(client):
+    with client.app.state.sessions() as s:
+        return [s.scalar(select(func.count()).select_from(t)) for t in (Operation, Region, AuditRow)]
+
+
+def test_a_box_drawn_on_an_outdated_screen_writes_nothing(client, H, monkeypatch, settings):
+    marker = Marker()
+    monkeypatch.setattr(autoscore, "marking_service", marker)
+    _, bid = booklet(client, H)
+    seen = shown(client, H, bid)
+    turn(client, settings)
+    body = {"op_id": "stale-screen-1", "expected_revision": ws(client, H, bid)["revisions"]["Q22"], "page_no": 2,
+            "revision": 1, "x": 0.05, "y": 0.05, "w": 0.9, "h": 0.4, "question_id": "Q22", "option_id": "A"}
+
+    def post(**changes):
+        return client.post(f"/api/booklets/{bid}/regions", json={**body, **changes}, headers=H["teacher"])
+
+    before = written(client)
+    r = post(view_sha=seen)
+    assert r.status_code == 409 and "page was turned since your screen loaded" in r.json()["detail"]
+    assert written(client) == before and marker.calls == [] and ws(client, H, bid)["automation"]["marking"] == []
+    assert post(view_sha="not-a-sha").status_code == 422
+    assert post(view_sha=shown(client, H, bid)).status_code == 200 and marker.calls == ["Q22"]
+    after = written(client)
+    assert post(view_sha=seen).status_code == 200 and written(client) == after      # a used op_id: as before

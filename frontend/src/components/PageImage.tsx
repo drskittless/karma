@@ -4,15 +4,15 @@ import { api } from "../lib/api";
 // Stored scans need the auth header, so they are fetched once and shown from an object URL.
 const cache = new Map<string, Promise<string>>();
 export function useFileUrl(sha: string | null | undefined): string | null {
-  const [url, setUrl] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<{ sha: string; url: string } | null>(null);
   useEffect(() => {
-    if (!sha) { setUrl(null); return; }
+    if (!sha) return;
     let live = true;
     if (!cache.has(sha)) cache.set(sha, api.fileUrl(sha));
-    cache.get(sha)!.then((u) => live && setUrl(u)).catch(() => { cache.delete(sha); });
+    cache.get(sha)!.then((url) => live && setLoaded({ sha, url })).catch(() => { cache.delete(sha); });
     return () => { live = false; };
   }, [sha]);
-  return url;
+  return loaded && loaded.sha === sha ? loaded.url : null;   // never the previous image under a new sha
 }
 
 export default function PageImage({ sha, alt, className = "" }: { sha: string; alt: string; className?: string }) {

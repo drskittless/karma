@@ -12,6 +12,7 @@ from karma_web import processing
 from karma_web.config import Settings
 from karma_web.db import make_engine, make_sessionmaker
 from karma_web.errors import install_error_handlers
+from karma_web.marking_queue import MarkingQueue
 from karma_web.migrate import upgrade
 from karma_web.routers import (auth as auth_routes, capture, documents, exams, machine, marking, results, schemes,
                                system, users)
@@ -30,6 +31,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings, app.state.engine, app.state.sessions = settings, engine, Sessions
     jobs = processing.Jobs(Sessions, settings)               # durable document processing (resumes on restart)
     app.state.jobs = jobs
+    app.state.marking = MarkingQueue(Sessions, settings)     # in memory: empty again after a restart
     install_error_handlers(app)
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.allowed_origins), allow_credentials=False,
                        allow_methods=["*"], allow_headers=["Authorization", "Content-Type"])
