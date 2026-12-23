@@ -11,7 +11,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - `confidence`: `DEFAULT_THRESHOLD`, `MIN_TOKEN_WEIGHT`, `line_confidence`, `question_confidence`.
 - `choice`: `ChoiceMarker` (a `MarkingService` for one `mcq` step), `split_line`, `CHOICE_THRESHOLD`. `accepted` is the option letter, then optionally the option's value.
 - `service`: `QuestionMarker(maths, choice)`, which picks the marker by step kind.
-- `maths`: `MathsMarker` (a `MarkingService`), `MODEL`, `MODEL_VERSION`.
+- `maths`: `MathsMarker` (a `MarkingService`; `suggest=True` returns a teacher-routed total when every step was checked), `MODEL`, `MODEL_VERSION`.
 - `prompt`: `PROMPT_VERSION`, the `MAX_*_CHARS` caps, `PromptError`, `PromptTooLong`, `INSTRUCTION_PATTERN`, `sanitise`, `label_map`, `decision_schema`, `build_prompt`, `prompt_fits`, `addressed_to_marker`, `has_control_tokens`.
 - `spans`: `SpanMatch`, `normalise`, `verify_quote`, `keyword_overlap`, `scheme_word_share`.
 - `prose`: `ProseMarker`, `TheoryMarker`, `EnglishMarker` (`MarkingService`s with an injected reader and `LLMClient`), `MODEL`, `MODEL_VERSION`.
@@ -21,7 +21,8 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Invariants
 - Auto only when every step is evidenced, nothing contradicts it and the question confidence reaches the threshold; then marks equal the full step marks.
-- Everything else routes to the teacher with `marks=None` and zero awards, never a machine 0: OR groups, non-maths or uncheckable schemes (checked before any reader call), an unavailable or missing reader, unreadable, unsupported or low-confidence lines.
+- With `suggest=True` only, a teacher-routed result may carry a total above 0 as advice, when no step was referred and any missing step could not be hiding in an unread line. Callers must never record it as a mark.
+- Otherwise everything else routes to the teacher with `marks=None` and zero awards, never a machine 0: OR groups, non-maths or uncheckable schemes (checked before any reader call), an unavailable or missing reader, unreadable, unsupported or low-confidence lines.
 - Units are read only when a scheme value ends in one (`616 cm^2`, `17.5 m`; also `s`, `g`, `h`, `kg`, `m/s`, `km/h`). The unit is split off and compared by name, never multiplied. A missing, wrong or second unit goes to the teacher, and so does a scheme value with several units (`5 m 30 cm`). Leave a space before a one-letter unit: `17.5m` is read as algebra. List both `616` and `616 cm^2` to accept either. Never list a dimensions answer (`12 cm × 5 cm`) as one value. Other units (litres, inches, degrees) on a line before the answer are not noticed.
 - Checking one answer stops after `CHECK_SECONDS` and the whole question goes to the teacher, so a huge answer cannot block the checker.
 - Student text and reader output are untrusted and never evaluated; any checker failure becomes REFER.

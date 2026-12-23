@@ -106,6 +106,7 @@ class SignoffIn(BaseModel):
 
 
 class ExamMetaIn(BaseModel):
+    auto_mark: bool | None = None
     title: str | None = Field(default=None, min_length=1, max_length=256)
     expected_pages: int | None = Field(default=None, ge=1, le=pdfs.MAX_PAGES)
     class_name: str | None = Field(default=None, max_length=64)
@@ -198,6 +199,7 @@ class MarkQuestionIn(BaseModel):
 class MarkQuestionStepOut(BaseModel):
     step: str
     awarded: str
+    suggested: str | None = None            # only for the teacher to consider; never a mark
     evidence_text: str
     confidence: float
     box: tuple[float, float, float, float] | None
@@ -211,6 +213,7 @@ class LineReadOut(BaseModel):
 class MarkQuestionOut(BaseModel):
     question_id: str
     marks: str | None
+    suggested_marks: str | None = None      # teacher route only, when every step could be checked; never 0
     max_marks: str
     confidence: float
     route: Route

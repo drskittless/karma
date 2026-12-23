@@ -145,10 +145,15 @@ def mark_question(body: MarkQuestionIn, u: Me, cfg: Cfg,
         )
         result = service.mark(req)
         validate_result(req, result)
+        suggested = result.route == "teacher" and bool(result.marks)        # a teacher-routed total is only advice
         return MarkQuestionOut(
-            question_id=result.question_id, marks=_display_mark(result.marks) if result.marks is not None else None,
+            question_id=result.question_id,
+            marks=_display_mark(result.marks) if result.marks is not None and result.route == "auto" else None,
+            suggested_marks=_display_mark(result.marks) if suggested else None,
             max_marks=_display_mark(result.max_marks), confidence=result.confidence, route=result.route,
-            steps=[MarkQuestionStepOut(step=award.step_id, awarded=_display_mark(award.awarded),
+            steps=[MarkQuestionStepOut(step=award.step_id,
+                                       awarded=_display_mark(award.awarded) if result.route == "auto" else "0",
+                                       suggested=_display_mark(award.awarded) if suggested else None,
                                        evidence_text=award.evidence, confidence=award.confidence, box=award.box)
                    for award in result.steps],
             reason=result.reason, model=result.model, model_version=result.model_version, threshold=result.threshold,
@@ -255,7 +260,7 @@ def machine_review(bid: int, u: Me, s: DB):
                        "confident_open": sum(1 for r in rows if not r.needs_teacher and r.status == "open"),
                        "decided": sum(1 for r in rows if r.status != "open")},
             "items": items,
-            "note": "Machine suggestions are drafts. Only the teacher's decisions become marks; "
+            "note": "Machine suggestions are drafts. One becomes a mark only when the teacher decides; "
                     "confidence is the reading model's own and is not yet calibrated against teacher marks."}
 
 

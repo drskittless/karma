@@ -197,13 +197,13 @@ def rotate_page(bid: int, page_no: int, body: RotateIn, u: Me, s: DB, settings: 
     open_exam(s, b.exam_id)
     if body.degrees not in (90, 180, 270, -90):
         raise HTTPException(422, "degrees must be 90, 180 or 270")
-    if s.scalars(select(Region).where(Region.booklet_id == b.id, Region.page_no == page_no,
-                                      Region.revision == body.revision, Region.removed_by.is_(None))).first():
-        raise HTTPException(409, "answer regions are drawn on this page: remove them before rotating")
-    v = processing.page_views(s, b.id).get((page_no, body.revision))
-    if v is None:
-        raise HTTPException(409, "page not processed yet: wait for processing to finish")
     with audited(s) as log:
+        if s.scalars(select(Region).where(Region.booklet_id == b.id, Region.page_no == page_no,
+                                          Region.revision == body.revision, Region.removed_by.is_(None))).first():
+            raise HTTPException(409, "answer regions are drawn on this page: remove them before rotating")
+        v = processing.page_views(s, b.id).get((page_no, body.revision))
+        if v is None:
+            raise HTTPException(409, "page not processed yet: wait for processing to finish")
         processing.rotate_view(s, settings, v, body.degrees % 360, u.username)
         s.query(RegionSuggestion).filter(RegionSuggestion.booklet_id == b.id, RegionSuggestion.page_no == page_no,
                                          RegionSuggestion.revision == body.revision,

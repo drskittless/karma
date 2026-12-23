@@ -186,7 +186,8 @@ def test_fractional_report_exports_round_after_summing(client, H):
     assert r.status_code == 200, r.text
     report = r.json()
     assert (report["total"], report["max_total"], report["percentage"]) == ("1.33", "2.67", 50.0)
-    assert report["passed"] is True
+    assert (report["passed"], report["pass_marks"]) == (True, "1.33")
+    assert report["note"] == "The server recomputes marks under the signed scheme. A teacher signs off on the result."
     assert report["sections"] == [{"section": "B", "marks": "1.33", "max_marks": "2.67", "percentage": 50.0}]
     assert [q["marks"] for q in report["questions"]] == ["0.67", "0.67"]
     assert report["questions"][0]["steps"][0]["awarded"] == "0.33"
@@ -556,11 +557,12 @@ def test_mark_question_image_awards_and_service_failure(client):
     response = client.post(path, json=body, headers=headers)
     assert response.status_code == 200
     assert response.json() == {
-        "question_id": "Q1", "route": "auto", "marks": "1.50", "max_marks": "1.50", "confidence": .98,
-        "steps": [
-            {"step": "work", "awarded": "1", "evidence_text": "2 + 2", "confidence": .98,
+        "question_id": "Q1", "route": "auto", "marks": "1.50", "suggested_marks": None, "max_marks": "1.50",
+        "confidence": .98, "steps": [
+            {"step": "work", "awarded": "1", "suggested": None, "evidence_text": "2 + 2", "confidence": .98,
              "box": [0., 0., .5, .5]},
-            {"step": "answer", "awarded": "0.50", "evidence_text": "4", "confidence": .99, "box": None},
+            {"step": "answer", "awarded": "0.50", "suggested": None, "evidence_text": "4", "confidence": .99,
+             "box": None},
         ],
         "reason": "Both steps supported", "model": "fake", "model_version": "test", "threshold": .95,
         "timings": {"total": 7}, "lines_read": [], "provisional": True,

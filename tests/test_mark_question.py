@@ -62,6 +62,20 @@ def test_wrong_maths_answer_goes_to_the_teacher_without_marks(client, models):  
     assert (body["route"], body["marks"]) == ("teacher", None) and body["lines_read"][0]["text"] == "2+2=5"
 
 
+def test_suggested_marks_are_kept_apart_from_marks(client, models):  # noqa: F811
+    models["texteller"] = Model("2+2=4")
+    body = question(max_marks=2)
+    body["steps"].append({"id": "s2", "description": "double", "marks": 1, "kind": "maths_value", "accepted": ["8"]})
+    out = post(client, body).json()
+    assert (out["route"], out["marks"], out["suggested_marks"]) == ("teacher", None, "1")
+    assert [(s["awarded"], s["suggested"]) for s in out["steps"]] == [("0", "1"), ("0", "0")]
+
+
+def test_no_suggestion_when_nothing_was_right(client, models):  # noqa: F811
+    models["texteller"] = Model("2+2=5")
+    assert post(client, question()).json()["suggested_marks"] is None
+
+
 def test_multiple_choice_uses_the_text_reader(client, models):  # noqa: F811
     client.app.state.settings = replace(client.app.state.settings, hwr_model="ppocr")
     models["ppocr"] = Model("(B)", conf=0.8)

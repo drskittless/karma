@@ -16,6 +16,7 @@ import ResultsPage from "./pages/ResultsPage";
 import RescansPage from "./pages/RescansPage";
 import SettingsPage from "./pages/SettingsPage";
 import ReviewPage from "./pages/ReviewPage";
+import TryQuestionPage from "./pages/TryQuestionPage";
 
 function Routed() {
   const { user, ready } = useAuth();
@@ -30,6 +31,7 @@ function Routed() {
         <Route path="booklets/:id/mark" element={<MarkingPage />} />
         <Route path="booklets/:id/report" element={<ReportPage />} />
         <Route path="booklets/:id/review" element={<ReviewPage />} />
+        <Route path="try" element={<TryQuestionPage />} />
         <Route path="audit" element={<AuditPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="results" element={<ResultsPage />} />

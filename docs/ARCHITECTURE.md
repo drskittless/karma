@@ -19,7 +19,7 @@ KARMA is a modular monolith: a pure rules library, a FastAPI shell around it, lo
 - `state.py`: command replay. Accepted commands are stored as `operations` rows and replayed in `seq` order to rebuild a booklet's `BookletState`; writes run under `WRITE_LOCK` and through `audited()`.
 - `processing.py`: document job pipeline (render, orientation, quality, page reading, question-marker suggestions, maths line pass). Mode set by `KARMA_JOB_MODE`.
 - `reading.py`: reader loading and status (PP-OCRv5, TexTeller); a missing or mismatched model degrades to "unavailable", never a crash.
-- `autoscore.py`: machine draft scores per scheme step. Drafts are never marks; the teacher's decision is.
+- `autoscore.py`: machine draft scores per scheme step. Drafts are never marks; the teacher's decision is. It also runs auto-marking (per exam, off by default), which records its marks in the command log as `system:auto-mark`; a teacher can override them.
 - `db.py` (SQLAlchemy models), `migrate.py` + `migrations/` (Alembic), `auth.py` (password hashing, session tokens), `storage.py` (content-addressed files), `pdfs.py`, `schemes_io.py`, `xlsx.py`, `purge.py`, `demo.py`, `config.py`.
 
 ## Roles (karma/access.py)

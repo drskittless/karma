@@ -49,7 +49,7 @@ class QuestionService:
     def __init__(self, settings: Settings) -> None:
         self._readers = (_SharedReader(settings.maths_model, True), _SharedReader(settings.hwr_model, False))
         maths, text = self._readers
-        self._marker = QuestionMarker(MathsMarker(maths), ChoiceMarker(text))
+        self._marker = QuestionMarker(MathsMarker(maths, suggest=True), ChoiceMarker(text))
 
     def mark(self, req: MarkRequest) -> MarkResult:
         result = self._marker.mark(req)

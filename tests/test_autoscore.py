@@ -1,9 +1,15 @@
 """Machine draft scoring + teacher snippet review (synthetic data, stub reader). The stub's lines are test data."""
 from __future__ import annotations
 
-from karma_web import demo, processing
+from dataclasses import replace
+
+import pytest
+from sqlalchemy import null
+
+from karma_web import demo, processing, reading
+from karma_web.db import Document, DocumentPage, MachineScore, make_engine, make_sessionmaker
 from karma_ml.hwr.recognizers import Reading
-from tests.test_web_api import H, client, settings, setup_exam  # noqa: F401
+from tests.test_web_api import H, client, settings, setup_exam, upload_booklet  # noqa: F401
 
 
 class _Stub:
@@ -98,3 +104,226 @@ def test_scanner_bulk_gets_random_ids_and_teacher_reviews_only_doubtful_steps(cl
     actions = [a["action"] for a in client.get("/api/audit?limit=3000", headers=H["admin"]).json()["entries"]]
     for a in ("machine_scored", "region_from_machine_location", "machine_score_decided", "review_threshold_set"):
         assert a in actions
+
+
+def _maths_booklet(client, H, settings, monkeypatch):
+    """A processed maths booklet with AI on; Q22 S1 checks the value "2" and S2 the option letter "B"."""
+    stub = _Stub()
+    monkeypatch.setattr(processing, "_model", lambda st: (stub, ""))
+    e, _ = setup_exam(client, H, signed=False)
+    doc = demo.scheme_doc("v-auto")
+    first, second = next(q for q in doc["questions"] if q["id"] == "Q22")["options"][0]["steps"][:2]
+    first["check_result"] = "2"
+    second.update(check_result="B", check_method="choice", prerequisites=[])
+    sc = client.post(f"/api/exams/{e['id']}/schemes", json={"version": "v-auto", "doc": doc}, headers=H["admin"]).json()
+    assert client.post(f"/api/schemes/{sc['id']}/activate", headers=H["admin"]).status_code == 200
+    assert client.put(f"/api/exams/{e['id']}", json={"subject": "Mathematics"}, headers=H["admin"]).is_success
+    client.post(f"/api/exams/{e['id']}/ai", json={"enabled": True, "authorisation_ref": "BOARD-AUTH-1", "confirm": True},
+                headers=H["admin"])
+    b = upload_booklet(client, H, e["id"])
+    sessions = make_sessionmaker(make_engine(settings.db_url))
+    with sessions() as s:
+        pk = s.query(Document).filter_by(doc_id=b["document"]["doc_id"]).one().id
+    return b, sessions, pk
+
+
+def _rescore(sessions, booklet_pk):
+    """{step id: (suggestion, needs_teacher, reason)} for Q22 after scoring again."""
+    with sessions() as s:
+        assert processing.auto_score(s, booklet_pk) is not None
+        return {m.step_id: (m.suggestion, m.needs_teacher, m.reason)
+                for m in s.query(MachineScore).filter_by(booklet_id=booklet_pk, question_id="Q22")}
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_line_that_could_not_be_read_sends_the_answer_to_the_teacher(client, H, settings, monkeypatch, fails):
+    class Maths:
+        name = "stub-maths"
+
+        def read_lines(self, img, boxes):
+            low = [b[1] > img.shape[0] * 0.65 for b in boxes]
+            if fails and any(low):
+                raise RuntimeError("bad crop")
+            return [Reading("x = 3" if second else "x = 2", 0.999, b, 0.95) for b, second in zip(boxes, low)]
+
+    b, sessions, pk = _maths_booklet(client, H, settings, monkeypatch)
+    monkeypatch.setattr(processing, "_maths_model", lambda _: (Maths(), "stub-maths"))
+    monkeypatch.setattr(processing, "content_boxes",
+                        lambda p, _: [[0.3, y, 0.3, 0.02] for y in (0.6, 0.7)] if p.page_no == 1 else [])
+    with sessions() as s:
+        d = s.get(Document, pk)
+        keys = [(p.page_no, p.revision) for p in s.query(DocumentPage).filter_by(document_id=pk)]
+        processing._maths_pass(s, replace(settings, maths_model="stub-maths"), d, keys)
+    got = _rescore(sessions, b["id"])
+    assert got["S1"][:2] == ("none", True) and got["S2"][1]
+    assert ("could not be read" in got["S1"][2]) is fails
+    with sessions() as s:
+        page = s.query(DocumentPage).filter_by(document_id=pk, page_no=1).one()
+        assert page.maths_incomplete is fails and len(page.maths_lines) == (1 if fails else 2)
+
+
+@pytest.mark.parametrize("maths_lines", [True, False])          # False: the PP-OCR line fallback
+def test_an_incomplete_later_page_blocks_every_check_of_the_answer(client, H, settings, monkeypatch, maths_lines):
+    b, sessions, pk = _maths_booklet(client, H, settings, monkeypatch)
+
+    def line(text, y, **extra):
+        return {"text": text, "confidence": 0.999, "min_conf": 0.95, "box": [0.3, y, 0.3, 0.02], **extra}
+
+    def score(incomplete):
+        with sessions() as s:
+            p1, p2 = s.query(DocumentPage).filter_by(document_id=pk).order_by(DocumentPage.page_no).all()[:2]
+            p1.lines = [line("22) linear equations", 0.50), line("x = 2", 0.60), line("(B)", 0.70)]
+            p1.maths_lines = [line("x = 2", 0.60, model="stub-maths")] if maths_lines else []
+            p2.lines, p2.markers = [line("x = 3", 0.20)], []
+            p2.maths_lines, p2.maths_incomplete = [], incomplete
+            s.commit()
+        return _rescore(sessions, b["id"])
+
+    complete = score(False)
+    assert complete["S1"][:2] == ("award", False) and complete["S2"][:2] == ("award", False)
+    got = score(True)
+    assert {(v[0], v[1]) for v in got.values()} == {("none", True)}
+    assert all("could not be read" in v[2] for v in got.values())
+
+
+def test_rotation_clears_the_incomplete_flag(client, H, settings, monkeypatch):
+    b, sessions, pk = _maths_booklet(client, H, settings, monkeypatch)
+    with sessions() as s:
+        s.query(DocumentPage).filter_by(document_id=pk, page_no=1).update({"maths_incomplete": True})
+        s.commit()
+    assert client.post(f"/api/booklets/{b['id']}/pages/1/rotate", json={"revision": 1, "degrees": 90},
+                       headers=H["scanner"]).is_success
+    with sessions() as s:
+        assert s.query(DocumentPage).filter_by(document_id=pk, page_no=1).one().maths_incomplete is False
+
+
+def test_maths_incomplete_migration_upgrades_and_downgrades(tmp_path):
+    from alembic import command
+    from sqlalchemy import inspect
+    from karma_web.migrate import _config
+
+    url = f"sqlite:///{(tmp_path / 'm.db').as_posix()}"
+
+    def columns():
+        engine = make_engine(url)
+        try:
+            return {c["name"]: c for c in inspect(engine).get_columns("document_pages")}
+        finally:
+            engine.dispose()
+
+    command.upgrade(_config(url), "407a1f63ac24")
+    assert columns()["maths_incomplete"]["nullable"] is False
+    command.downgrade(_config(url), "-1")
+    assert "maths_incomplete" not in columns() and "maths_attempts" not in columns()
+    command.upgrade(_config(url), "head")
+    assert "maths_incomplete" in columns()
+
+
+def _line(text, y, **extra):
+    return {"text": text, "confidence": 0.999, "min_conf": 0.95, "box": [0.3, y, 0.3, 0.02], **extra}
+
+
+def _maths_read(sessions, settings, monkeypatch, pk, read, *, second_page=False, load=None):
+    """Lay out the Q22 answer (on page 2 as well with `second_page`), then run the maths stage: `read(y)` gives the
+    Reading fields (text, confidence) for the line box at height y, or raises."""
+    class Maths:
+        name = "stub-maths"
+
+        def read_lines(self, img, boxes):
+            out = []
+            for box in boxes:
+                text, confidence = read(box[1] / img.shape[0])
+                out.append(Reading(text, confidence, box, 0.95))
+            return out
+
+    with sessions() as s:
+        p1, p2 = s.query(DocumentPage).filter_by(document_id=pk).order_by(DocumentPage.page_no).all()[:2]
+        p1.lines = [_line("22) linear equations", 0.50), _line("x = 2", 0.60), _line("(B)", 0.70)]
+        p2.lines, p2.markers = [_line("x = 3", 0.20)] if second_page else [], []
+        s.query(DocumentPage).filter_by(document_id=pk).update({"maths_lines": null(), "maths_attempts": 0})
+        s.commit()
+    monkeypatch.setattr(processing, "_maths_model", load or (lambda _: (Maths(), "stub-maths")))
+    monkeypatch.setattr(processing, "content_boxes", lambda p, _: [
+        [0.3, y, 0.3, 0.02] for y in {1: (0.6, 0.7), 2: (0.2,) if second_page else ()}.get(p.page_no, ())])
+    with sessions() as s:
+        keys = [(p.page_no, p.revision) for p in s.query(DocumentPage).filter_by(document_id=pk)]
+        processing._maths_pass(s, replace(settings, maths_model="stub-maths"), s.get(Document, pk), keys)
+    with sessions() as s:
+        return [(p.maths_lines if p.maths_lines is None else len(p.maths_lines), p.maths_attempts)
+                for p in s.query(DocumentPage).filter_by(document_id=pk).order_by(DocumentPage.page_no)][:2]
+
+
+@pytest.mark.parametrize("unread, error, attempts", [(2, RuntimeError, 1), (2, reading.ReadingBusy, 0),
+                                                     (1, RuntimeError, 1), (1, reading.ReadingTimedOut, 1)])
+def test_an_answer_with_one_page_unread_goes_to_the_teacher(client, H, settings, monkeypatch, unread, error, attempts):
+    b, sessions, pk = _maths_booklet(client, H, settings, monkeypatch)
+
+    def read(y):
+        if (y < 0.4) == (unread == 2):                              # the boxes of the page that is not read
+            raise error("not read")
+        return "x = 2", 0.999
+
+    pages = _maths_read(sessions, settings, monkeypatch, pk, read, second_page=True)
+    if error is not reading.ReadingTimedOut:                        # a timeout stops the pages after it
+        assert pages[unread - 1] == (None, attempts) and pages[2 - unread][0] is not None
+    got = _rescore(sessions, b["id"])
+    assert {(v[0], v[1]) for v in got.values()} == {("none", True)}
+    assert all("could not be read" in v[2] for v in got.values())
+
+
+@pytest.mark.parametrize("error", [RuntimeError, reading.ReadingTimedOut])
+def test_a_page_with_every_line_failed_goes_to_the_teacher(client, H, settings, monkeypatch, error):
+    b, sessions, pk = _maths_booklet(client, H, settings, monkeypatch)
+
+    def read(y):
+        raise error("not read")
+
+    assert _maths_read(sessions, settings, monkeypatch, pk, read)[0] == (None, 1)
+    got = _rescore(sessions, b["id"])
+    assert set(got) >= {"S1", "S2"}                                  # S2 is the choice step
+    assert {(v[0], v[1]) for v in got.values()} == {("none", True)}
+
+
+@pytest.mark.parametrize("subject", ["Mathematics", "English"])
+def test_ppocr_fallback_stays_when_no_maths_read_was_tried(client, H, settings, monkeypatch, subject):
+    b, sessions, pk = _maths_booklet(client, H, settings, monkeypatch)
+    assert client.put(f"/api/exams/{b['exam_id']}", json={"subject": subject}, headers=H["admin"]).is_success
+
+    def missing(_):
+        raise reading.ReadingUnavailable("no weights")
+
+    assert _maths_read(sessions, settings, monkeypatch, pk, None, load=missing)[0] == (None, 0)
+    got = _rescore(sessions, b["id"])
+    assert got["S1"][:2] == ("award", False) and got["S2"][:2] == ("award", False)
+
+
+@pytest.mark.parametrize("lost", [("", 0.999), ("x = 2", 0.0)])
+def test_a_blank_or_zero_confidence_line_counts_as_lost(client, H, settings, monkeypatch, lost):
+    b, sessions, pk = _maths_booklet(client, H, settings, monkeypatch)
+    pages = _maths_read(sessions, settings, monkeypatch, pk, lambda y: ("x = 2", 0.999) if y < 0.65 else lost)
+    assert pages[0] == (2, 0)                                        # both readings are kept
+    got = _rescore(sessions, b["id"])
+    assert got["S1"][:2] == ("none", True) and "could not be read" in got["S1"][2]
+
+
+@pytest.mark.parametrize("calls", [
+    [RuntimeError, RuntimeError, reading.ReadingBusy],              # the page, its first line, then busy
+    [RuntimeError, reading.ReadingBusy],                            # busy straight after the page failed
+    [RuntimeError, None, reading.ReadingBusy]])                     # one line read, then busy
+def test_a_failed_line_is_remembered_when_the_model_then_becomes_busy(client, H, settings, monkeypatch, calls):
+    b, sessions, pk = _maths_booklet(client, H, settings, monkeypatch)
+    todo = list(calls)
+
+    def read(y):
+        error = todo.pop(0)
+        if error:
+            raise error("not read")
+        return "x = 2", 0.999
+
+    assert _maths_read(sessions, settings, monkeypatch, pk, read)[0] == (None, 0)     # the attempt is given back
+    assert not todo
+    got = _rescore(sessions, b["id"])
+    assert {(v[0], v[1]) for v in got.values()} == {("none", True)}
+    # a later complete read clears it
+    assert _maths_read(sessions, settings, monkeypatch, pk, lambda y: ("x = 2", 0.999))[0] == (2, 0)
+    assert _rescore(sessions, b["id"])["S1"][:2] == ("award", False)

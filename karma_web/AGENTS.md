@@ -19,9 +19,17 @@ Agent: see `.claude/agents/` for canonical roles.
 - Signed schemes require a stored fingerprint that matches the loaded scheme, including legacy review and sign records.
 - Settings, engine, session factory and jobs live on app state; tests build multiple apps per process. Exam deletion keeps a SQLite backup unless the admin opts out.
 - Auto-mark (B-4) stores the returned MarkResult in the op payload (Fractions as strings, without timings_ms); replay applies the recorded payload and never calls MarkingService.
+- An enabled exam evaluates confirmed regions against the signed scheme and current oriented page. Revalidate the exam, evidence and workspace under the write lock after the service returns.
+
+- Interactive reads have three limits: 30 s waiting for a busy model, 120 s for the read, 300 s for a first load. Batch reads keep one deadline (`JOB_WAIT_S`); a batch model load waits `JOB_WAIT_S` for a busy model and has another `JOB_WAIT_S` to load.
+- `run_inference` runs each model's loads and reads on one long-lived daemon thread (a new thread per call leaks PyTorch threads and memory).
+- A busy or timed-out text model saves no row for pages still needing OCR; the document is `failed` and processing it again reads only those pages.
+- A busy or missing maths model, or a load that times out, gives the attempt back (read timeouts count). A page cut short stays pending unless that was its last counted attempt.
+- Every machine score of an answer goes to the teacher when its maths reading is incomplete: a page it touches lost a line (failed, blank or zero confidence: `DocumentPage.maths_incomplete`), a maths read of a page was tried and did not finish (`maths_lines` NULL, `maths_attempts` > 0), or only some of its pages were read. With no maths read tried (model off, missing or busy, non-maths exam, rotation) PP-OCR lines are scored.
 
 ## Test
 - `uv run --frozen python -m pytest -q tests/test_web_api.py tests/test_roles_workflow.py tests/test_route_inventory.py`
+- `tests/test_documents.py` exercises persisted maths retries, per-crop recovery and bounded model calls. The worker retains the per-model reservation until inference ends, including after a caller timeout.
 
 ## Last verified
-- 2026-12-22; owners and public API checked against code.
+- 2026-12-23; owners and public API checked against code.

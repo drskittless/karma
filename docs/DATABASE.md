@@ -9,7 +9,7 @@ SQLAlchemy 2 models in `karma_web/db.py`; schema changes by Alembic (`karma_web/
 | `users` | Accounts: username, display name, password salt and hash, role (admin, teacher, scanner), active flag, `needs_review` and `review_note` (set by the role migration) |
 | `session_tokens` | Login tokens with expiry (`KARMA_SESSION_HOURS`) |
 | `files` | Content-addressed uploaded files: `sha256` (key), `path`, `mime`, `size`, `original_name`, `created_at` |
-| `exams` | Examinations: set ID, class, subject, session, marks, AI-suggestion setting, review threshold, reader route, closed state, demo flag |
+| `exams` | Examinations: set ID, class, subject, session, marks, AI-suggestion setting, auto-mark setting, review threshold, reader route, closed state, demo flag |
 | `documents` | One uploaded PDF (answer booklet, question paper or answer key) with processing status and counters |
 | `document_pages` | Per page revision: rendered image, oriented working copy, extracted text with boxes, quality |
 | `region_suggestions` | Candidate answer regions from question numbers read on a page; inert until a teacher accepts |
@@ -38,7 +38,9 @@ SQLAlchemy 2 models in `karma_web/db.py`; schema changes by Alembic (`karma_web/
 | `69b09e3945bb` | Machine scores table; per-exam review threshold |
 | `4395aaeaa186` | Per-sheet page count on booklets |
 | `a27e0fe7a251` | Exam reader route and maths line storage |
-| `b3c91d4e7a52` | Drop the legacy `gate4` table (current head) |
+| `b3c91d4e7a52` | Drop the legacy `gate4` table |
+| `407a1f63ac24` | `document_pages.maths_attempts` (maths retry counter) and `maths_incomplete` (a stored maths line is missing, blank or zero confidence; machine scores also go to the teacher when a tried read did not finish or an answer's pages were only partly read) |
+| `1419ea5596ec` | Per-exam auto-mark setting, off by default (current head) |
 
 ## Migrating
 

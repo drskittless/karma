@@ -4,7 +4,7 @@ Owner: Lane B (parthmehrotra-py).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- `documents.test.tsx`, `fixtures.ts`, `login.test.tsx`, `review.test.tsx`, `roles.test.tsx`, `setup.ts`, `ui.test.tsx`
+- `documents.test.tsx`, `fixtures.ts`, `login.test.tsx`, `review.test.tsx`, `roles.test.tsx`, `setup.ts`, `try.test.tsx`, `ui.test.tsx`
 
 ## Public API
 - None; `fixtures.ts` and `setup.ts` are shared by the tests here.

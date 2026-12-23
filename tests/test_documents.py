@@ -5,8 +5,13 @@ from __future__ import annotations
 
 import csv
 import io
+import time
+from dataclasses import replace
+from threading import Event, Timer, current_thread
 
-from karma_web import demo, processing
+import pytest
+
+from karma_web import demo, processing, reading
 from karma_web.api import create_app
 from karma_web.db import Document, DocumentPage, make_engine, make_sessionmaker
 from tests.test_web_api import (H, client, mark_all, op, ready_booklet, settings, setup_exam,  # noqa: F401
@@ -147,6 +152,84 @@ def test_interrupted_processing_resumes_after_restart(client, H, settings):
     assert app2 is not None
 
 
+def test_maths_isolates_bad_crop_and_caps_retries(client, H, settings, monkeypatch):
+    from karma_ml.hwr.recognizers import Reading
+    from karma_web.state import WRITE_LOCK
+
+    class Stub:
+        calls = []
+        fixed = False
+
+        def read_lines(self, img, boxes):
+            assert WRITE_LOCK.acquire(blocking=False)
+            WRITE_LOCK.release()
+            ys = tuple(round(y / img.shape[0], 1) for _, y, _, _ in boxes)
+            self.calls.append(ys)
+            if not self.fixed and any(y in (0.1, 0.4) for y in ys):
+                raise RuntimeError("bad crop")
+            return [Reading("x = 2", .9, box, .8) for box in boxes]
+
+    stub = Stub()
+    e, _ = setup_exam(client, H)
+    assert client.put(f"/api/exams/{e['id']}", json={"subject": "Mathematics"}, headers=H["admin"]).is_success
+    b = upload_booklet(client, H, e["id"])
+    settings = replace(settings, maths_model="stub-crop")
+    monkeypatch.setattr(processing, "_maths_model", lambda _: (stub, settings.maths_model))
+    monkeypatch.setattr(processing, "content_boxes", lambda p, _: [
+        [0.3, y, 0.3, 0.02] for y in {1: (0.2, 0.4), 2: (0.6,), 3: (0.1,), 4: ()}[p.page_no]])
+    sessions = make_sessionmaker(make_engine(settings.db_url))
+    with sessions() as s:
+        pk = s.query(Document).filter_by(doc_id=b["document"]["doc_id"]).one().id
+        for page in s.query(DocumentPage).filter_by(document_id=pk):
+            page.maths_lines = None
+        s.commit()
+
+    processing.process_document(sessions, settings, pk)
+    with sessions() as s:
+        p1, p2, p3, p4 = s.query(DocumentPage).filter_by(document_id=pk).order_by(DocumentPage.page_no).all()
+        assert len(p1.maths_lines) == len(p2.maths_lines) == 1
+        assert p1.maths_attempts == p2.maths_attempts == 0
+        assert p1.maths_incomplete and not p2.maths_incomplete          # one of page 1's two lines was lost
+        assert p3.maths_lines is None and p3.maths_attempts == 1 and p4.maths_lines == []
+    assert stub.calls == [(0.2, 0.4), (0.2,), (0.4,), (0.6,), (0.1,)]
+
+    for _ in range(processing.MATHS_MAX_ATTEMPTS):
+        # Each call uses a new session and reloads the previous attempt from storage.
+        processing.process_document(sessions, settings, pk)
+    with sessions() as s:
+        assert not processing._missing_pages(s, s.get(Document, pk), settings)
+    assert stub.calls[4:] == [(0.1,)] * processing.MATHS_MAX_ATTEMPTS
+    events = client.get("/api/audit?limit=2000", headers=H["admin"]).json()["entries"]
+    assert sum(event["action"] == "maths_reading_failed" for event in events) == 1 + processing.MATHS_MAX_ATTEMPTS
+
+    assert client.post(f"/api/booklets/{b['id']}/pages/3/rotate", json={"revision": 1, "degrees": 90},
+                       headers=H["scanner"]).is_success
+    stub.fixed = True
+    processing.process_document(sessions, settings, pk)
+    with sessions() as s:
+        page = s.query(DocumentPage).filter_by(document_id=pk, page_no=3).one()
+        assert len(page.maths_lines) == 1 and page.maths_attempts == 0 and not page.maths_incomplete
+
+
+def test_inference_times_out_and_recovers_without_overlap():
+    started, release = Event(), Event()
+
+    def slow():
+        started.set()
+        release.wait(5)
+        return "late"
+
+    try:
+        with pytest.raises(reading.ReadingTimedOut):
+            reading.run_inference("stub-timeout", slow, timeout=0.5)
+        assert started.is_set()
+        with pytest.raises(reading.ReadingBusy):
+            reading.run_inference("stub-timeout", pytest.fail, "overlapping model call", timeout=0.05)
+    finally:
+        release.set()
+    assert reading.run_inference("stub-timeout", str, "recovered", timeout=2) == "recovered"
+
+
 def test_pdf_rendering_is_safe_from_concurrent_threads():
     """Regression: an upload rendered while the background job rendered crashed PDFium (access violation)."""
     from concurrent.futures import ThreadPoolExecutor
@@ -176,3 +259,268 @@ def test_admin_closes_and_reopens_an_exam(client, H):
     assert region(client, H, b["id"], "Q21", "A").status_code == 200
     acts = [x["action"] for x in client.get("/api/audit?limit=2000", headers=H["admin"]).json()["entries"]]
     assert "exam_closed" in acts and "exam_reopened" in acts
+
+
+@pytest.fixture
+def slow_reader(monkeypatch):
+    """Register a stub reader "slow" with the given load and read times and limits; returns a region read."""
+    from PIL import Image
+    from karma_ml.hwr.recognizers import RECOGNISERS, Reading
+    png = io.BytesIO()
+    Image.new("RGB", (100, 100), "white").save(png, "PNG")
+
+    def make(load=0.0, read=0.0, wait=2.0, limit=2.0):
+        class Slow:
+            def __init__(self, threads=1):
+                time.sleep(load)
+
+            def read(self, img):
+                time.sleep(read)
+                return [Reading("x", .9, (1, 1, 9, 9))]
+
+        monkeypatch.setitem(RECOGNISERS, "slow", Slow)
+        for name in ("_models", "_errors", "_busy", "_workers"):
+            monkeypatch.setattr(reading, name, {}, raising=False)
+        monkeypatch.setattr(reading, "INFERENCE_TIMEOUT_S", wait)
+        monkeypatch.setattr(reading, "READ_TIMEOUT_S", limit, raising=False)
+        return lambda: reading.read_region(png.getvalue(), (0, 0, 1, 1), "slow")
+
+    return make
+
+
+def test_region_read_limits_loading_and_reading_separately(slow_reader):
+    assert slow_reader(load=0.7, wait=0.3, limit=0.5)()["text"] == "x"
+    with pytest.raises(reading.ReadingTimedOut):
+        slow_reader(read=0.6, limit=0.2)()
+
+
+@pytest.mark.parametrize("held, error", [(0.5, None), (1.5, reading.ReadingBusy)])
+def test_region_read_waits_for_a_busy_model_separately(slow_reader, held, error):
+    read = slow_reader(read=0.3, wait=1.0, limit=0.6)             # wait + read is over the read limit
+    reading._model("slow")                                         # loaded, so only the read waits
+    holder = reading.inference("slow")
+    holder.__enter__()
+    timer = Timer(held, holder.__exit__, (None, None, None))
+    timer.start()
+    try:
+        if error:
+            with pytest.raises(error):
+                read()
+        else:
+            assert read()["text"] == "x"
+    finally:
+        timer.join()
+
+
+def test_temporary_ocr_failure_leaves_pages_unsaved(client, H, settings, monkeypatch):
+    from karma_ml.hwr.recognizers import Reading
+
+    class Flaky:
+        name, calls, fail_at = "stub", 0, 4                       # call 4: first angle of page 2
+
+        def read(self, img):
+            self.calls += 1
+            if self.calls == self.fail_at:
+                raise reading.ReadingTimedOut("slow page")
+            return [Reading("x = 2", .9, (10, 10, 60, 40))] * 3
+
+    def busy(name):
+        raise reading.ReadingBusy("loading elsewhere")
+
+    e, _ = setup_exam(client, H)
+    b = upload_booklet(client, H, e["id"])
+    sessions = make_sessionmaker(make_engine(settings.db_url))
+    with sessions() as s:
+        pk = s.query(Document).filter_by(doc_id=b["document"]["doc_id"]).one().id
+    monkeypatch.setattr(processing.pdfs, "page_texts", lambda _: ["", "", "", "printed text layer " * 3])
+    monkeypatch.setattr(reading, "_busy", {})
+    model = Flaky()
+
+    def run(load):
+        monkeypatch.setattr(reading, "_model", load)
+        processing.process_document(sessions, replace(settings, hwr_model="stub"), pk)
+        with sessions() as s:
+            rows = s.query(DocumentPage).filter_by(document_id=pk).all()
+            return s.get(Document, pk).status, {p.page_no: p.text_source for p in rows}
+
+    for load, kept in ((busy, {4: "pdf_text"}), (lambda _: model, {1: "model:stub", 4: "pdf_text"})):
+        with sessions() as s:                                      # start again with every page unread
+            s.query(DocumentPage).filter_by(document_id=pk).delete()
+            s.get(Document, pk).status, model.calls = "queued", 0
+            s.commit()
+        assert run(load) == ("failed", kept)
+    assert model.calls == 4                                        # not called again after the failure
+    model.calls, model.fail_at = 0, 0
+    assert run(lambda _: model) == ("processed", {**dict.fromkeys((1, 2, 3), "model:stub"), 4: "pdf_text"})
+    assert model.calls == 6                                        # only pages 2 and 3
+
+
+class _Crops:
+    """Batch reading fails; line by line, the second line raises `error` while it is set."""
+    name = "stub-crop"
+    error = None
+
+    def read_lines(self, img, boxes):
+        from karma_ml.hwr.recognizers import Reading
+        if len(boxes) > 1:
+            raise RuntimeError("batch failed")
+        if self.error and boxes[0][1] > img.shape[0] * 0.3:
+            raise self.error("second line")
+        return [Reading("x = 2", .9, boxes[0], .8)]
+
+
+def test_maths_attempts_and_interrupted_pages(client, H, settings, monkeypatch):
+    busy, late, missing = reading.ReadingBusy, reading.ReadingTimedOut, reading.ReadingUnavailable
+    e, _ = setup_exam(client, H)
+    assert client.put(f"/api/exams/{e['id']}", json={"subject": "Mathematics"}, headers=H["admin"]).is_success
+    b = upload_booklet(client, H, e["id"])
+    settings = replace(settings, maths_model="stub-crop")
+    model, no_model = _Crops(), None
+
+    def load(st):
+        if no_model:
+            raise no_model("not loaded")
+        return model, st.maths_model
+
+    monkeypatch.setattr(processing, "_maths_model", load)
+    monkeypatch.setattr(processing, "content_boxes",               # two answer lines, on page 1 only
+                        lambda p, _: [[0.3, y, 0.3, 0.02] for y in (0.2, 0.4)] if p.page_no == 1 else [])
+    sessions = make_sessionmaker(make_engine(settings.db_url))
+    with sessions() as s:
+        pk = s.query(Document).filter_by(doc_id=b["document"]["doc_id"]).one().id
+
+    def run(attempts=None):
+        """Process once (first making page 1 unread with `attempts` used); returns (lines stored, attempts)."""
+        for process in (False, True):
+            if process:
+                processing.process_document(sessions, settings, pk)
+            with sessions() as s:
+                p = s.query(DocumentPage).filter_by(document_id=pk, page_no=1).one()
+                if not process and attempts is not None:
+                    p.maths_lines, p.maths_attempts = None, attempts
+                    s.commit()
+        return None if p.maths_lines is None else len(p.maths_lines), p.maths_attempts
+
+    for no_model in (busy, missing):
+        assert run(0) == (None, 0)
+        for _ in range(processing.MATHS_MAX_ATTEMPTS):
+            assert run() == (None, 0)
+    no_model = late
+    assert run() == (None, 0)                                      # a load that times out reads nothing: not counted
+    no_model = None
+    assert run() == (2, 0)
+
+    monkeypatch.setattr(processing, "JOB_WAIT_S", 4.0)             # waiting and loading each have this long
+    monkeypatch.setattr(processing, "_maths_model", lambda st: (time.sleep(2.5), load(st))[1])
+    holder = reading.inference("stub-crop")
+    holder.__enter__()
+    timer = Timer(2.5, holder.__exit__, (None, None, None))
+    timer.start()
+    try:
+        assert run(0) == (2, 0)
+    finally:
+        timer.join()
+    monkeypatch.setattr(processing, "_maths_model", load)
+    monkeypatch.setattr(processing, "JOB_WAIT_S", 600.0)
+
+    last = processing.MATHS_MAX_ATTEMPTS - 1
+    for error, used, after in ((busy, 0, (None, 0)), (late, 0, (None, 1)), (busy, last, (None, last)),
+                               (late, last, (1, 0))):               # last counted attempt: keep what was read
+        model.error = error
+        assert run(used) == after
+        model.error = None
+        assert run() == ((2, 0) if after[0] is None else after)
+
+
+def test_each_model_is_loaded_and_read_on_one_long_lived_thread(slow_reader, monkeypatch):
+    from karma_ml.hwr.recognizers import RECOGNISERS
+    read, seen = slow_reader(), []
+
+    class Recorded(RECOGNISERS["slow"]):
+        def __init__(self, threads=1):
+            seen.append(current_thread())
+
+        def read(self, img):
+            seen.append(current_thread())
+            return super().read(img)
+
+    monkeypatch.setitem(RECOGNISERS, "slow", Recorded)
+    for _ in range(3):
+        read()
+    other = reading.run_inference("other", current_thread)
+    assert len(seen) == 4 and len(set(seen)) == 1
+    assert seen[0].daemon and seen[0].is_alive() and other is not seen[0]
+
+
+def test_inference_worker_survives_errors_and_stuck_calls(monkeypatch):
+    for name in ("_busy", "_workers"):
+        monkeypatch.setattr(reading, name, {}, raising=False)
+    release = Event()
+    worker = reading.run_inference("w", current_thread)
+    with pytest.raises(ZeroDivisionError):
+        reading.run_inference("w", lambda: 1 / 0)
+    assert reading.run_inference("w", current_thread) is worker
+    try:
+        with pytest.raises(reading.ReadingTimedOut):
+            reading.run_inference("w", release.wait, 5, timeout=0.1)
+        with pytest.raises(reading.ReadingBusy):
+            reading.run_inference("w", pytest.fail, "overlapping model call", timeout=0.05)
+    finally:
+        release.set()
+    assert reading.run_inference("w", current_thread, timeout=2) is worker
+    with pytest.raises(reading.ReadingBusy):                       # a nested call cannot deadlock: its wait is bounded
+        reading.run_inference("w", lambda: reading.run_inference("w", str, timeout=0.05), timeout=2)
+
+
+def test_a_dead_inference_worker_is_replaced(monkeypatch):
+    from threading import Thread
+    dead = Thread(target=int)
+    dead.start()
+    dead.join()
+    monkeypatch.setattr(reading, "_busy", {})
+    monkeypatch.setattr(reading, "_workers", {"w": (dead, None)}, raising=False)
+    assert reading.run_inference("w", current_thread, timeout=2).is_alive()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_idle_worker_keeps_nothing_of_a_finished_call(fails):
+    import gc
+    import weakref
+
+    class Image:
+        pass
+
+    def use(img):
+        if fails:
+            raise ValueError("bad image")
+        return Image()
+
+    image = Image()
+    refs = [weakref.ref(image)]
+    gc.disable()                                                   # reference counting alone must free it
+    try:
+        try:
+            refs.append(weakref.ref(reading.run_inference("w-refs", use, image)))
+        except ValueError:
+            pass
+        del image
+        end = time.monotonic() + 2
+        while any(r() for r in refs) and time.monotonic() < end:
+            time.sleep(0.01)
+        assert not any(r() for r in refs)
+    finally:
+        gc.enable()
+
+
+def test_text_model_load_does_not_share_the_busy_wait(monkeypatch, settings):
+    monkeypatch.setattr(reading, "_busy", {})
+    monkeypatch.setattr(reading, "_model", lambda name: time.sleep(2.5) or "model")
+    monkeypatch.setattr(processing, "JOB_WAIT_S", 4.0)
+    holder = reading.inference("stub-load")
+    holder.__enter__()
+    timer = Timer(2.5, holder.__exit__, (None, None, None))
+    timer.start()
+    try:
+        assert processing._model(replace(settings, hwr_model="stub-load")) == ("model", "")
+    finally:
+        timer.join()

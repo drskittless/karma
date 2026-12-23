@@ -24,6 +24,7 @@ describe("three-role navigation (no Gate 4)", () => {
     const nav = await navFor("teacher");
     expect(nav).toContain("Rescan requests");
     expect(nav).toContain("Results & statistics");
+    expect(nav).toContain("Try one question");
     for (const item of ["Users", "Audit log", "Settings", "Gate 4"]) expect(nav).not.toContain(item);
   });
   it("scanner sees only the dashboard and rescan requests", async () => {

@@ -279,6 +279,17 @@
    },
    "ExamMetaIn": {
     "properties": {
+     "auto_mark": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Auto Mark"
+     },
      "class_name": {
       "anyOf": [
        {
@@ -638,6 +649,17 @@
       "title": "Steps",
       "type": "array"
      },
+     "suggested_marks": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Suggested Marks"
+     },
      "threshold": {
       "title": "Threshold",
       "type": "number"
@@ -791,6 +813,17 @@
      "step": {
       "title": "Step",
       "type": "string"
+     },
+     "suggested": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Suggested"
      }
     },
     "required": [
