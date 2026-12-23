@@ -293,6 +293,10 @@ class MathsMarker:
                 mine, solution = _symbols(lines[i][0]), _solution(lines[i][0])
                 first = min(h[1] for h in hits)
 
+                def working(j):             # 2x = 10 before x = 5 is working; 2x = 12 before x = 5 is a contradiction
+                    return (units[j] in (None, units[i]) and _agrees(lines[j][0], solution)
+                            and _only_accepted(lines[j][0], solution[0], {value for value, _ in wanted.values()}))
+
                 def conflicts(j):           # an unexplained line that disagrees with the evidencing line
                     in_time()
                     theirs = _symbols(lines[j][0])
@@ -304,9 +308,7 @@ class MathsMarker:
                         return True
                     if not mine & theirs:
                         return False
-                    # 2x = 10 before x = 5 is working; 2x = 12 before x = 5 is a contradiction
-                    return not (units[j] in (None, units[i]) and _agrees(lines[j][0], solution) and lines[j][1] >= self.threshold
-                                and _only_accepted(lines[j][0], solution[0], {value for value, _ in wanted.values()}))
+                    return not (lines[j][1] >= self.threshold and working(j))
 
                 def unknown(j):             # a later line nobody can check that may state another final answer
                     if j <= first or explained[j] or unexplained[j]:
@@ -323,10 +325,14 @@ class MathsMarker:
                         return True             # `kg` or `inches` alone may belong to the answer above
                     return _says_something(raw[j]) or lines[j][1] < self.threshold
 
-                clash = next((j for j in range(len(lines)) if unexplained[j] and conflicts(j)), None)
+                clashes = [j for j in range(len(lines)) if unexplained[j] and conflicts(j)]
+                faint = [j for j in clashes if j < first and working(j)]        # good working, but not read clearly
+                clash = next((j for j in clashes if j not in faint), None)
                 unsure = next((j for j in range(len(lines)) if unknown(j)), None)
                 if clash is not None:
                     status[s.id], found[s.id] = _REF, (f"{shown[clash]} disagrees with {shown[i]}", 0.0, None)
+                elif faint:
+                    status[s.id], found[s.id] = _REF, (f"the earlier line {shown[faint[0]]} was read with low confidence", 0.0, None)
                 elif unsure is not None:
                     status[s.id], found[s.id] = _REF, (f"cannot check the later line {raw[unsure].strip()}", 0.0, None)
                 else:
