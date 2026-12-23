@@ -1,4 +1,5 @@
 import dataclasses
+import hashlib
 import json
 from fractions import Fraction as F
 from pathlib import Path
@@ -6,8 +7,7 @@ from pathlib import Path
 import pytest
 
 from eval.metrics import Outcome, cer, outcome_from_result, summarise, wilson_lower
-from eval.thresholds import (SET_SPLITS, load_thresholds, select_threshold, select_thresholds, split_for,
-                             team_split, write_thresholds)
+from eval.thresholds import load_thresholds, script_split, select_threshold, select_thresholds, write_thresholds
 from karma.automark import MathsMarker
 from karma.contracts.marking import MarkRequest, SchemeStep, validate_result
 
@@ -79,23 +79,21 @@ def test_selection_ignores_test_outcomes_leakage():
         select_thresholds(flipped)
 
 
-def test_split_for_fails_closed():
-    assert [split_for(s) for s in SET_SPLITS] == ["calibration", "test", "test"]
-    assert split_for("cbse-30-2-1-W1") == "calibration" and split_for("cbse-30-2-1-W3") == "test"
-    for bad in [lambda: split_for("cbse-30-2-1-W4"), lambda: split_for(""), lambda: split_for("team"),
-                lambda: split_for("team", "a"), lambda: split_for("team", "zz", ["a", "b"])]:
-        with pytest.raises(ValueError):
-            bad()
-    assert split_for("team", "a", ["a", "b", "c"]) == team_split(["a", "b", "c"])["a"]
+def test_script_split_pins_the_k26_formula():
+    # Pinned by hand: sha256("<package>/<script>")[:8] / 2**32 is 0.4243, 0.8148 and 0.1562 for these; below 0.4 is calibration.
+    assert script_split("maths-30-2-1", "S01") == "test"
+    assert script_split("maths-30-2-1", "S02") == "test"
+    assert script_split("maths-30-2-1", "S03") == "calibration"
+    for package, script in [("maths-30-2-1", "S01"), ("sci-1", "A"), ("a", "b"), ("p", "S99"), ("p", "S100")]:
+        share = int(hashlib.sha256(f"{package}/{script}".encode()).hexdigest()[:8], 16) / 2**32
+        assert script_split(package, script) == ("calibration" if share < 0.4 else "test")
 
 
-@pytest.mark.parametrize("n", [1, 2, 3, 5, 10, 11])
-def test_team_split_deterministic_disjoint_and_sized(n):
-    writers = [f"w{i}" for i in range(n)]
-    first = team_split(writers)
-    assert first == team_split(reversed(writers)) and set(first) == set(writers)
-    cal = [w for w, s in first.items() if s == "calibration"]
-    assert len(cal) == -(-2 * n // 5) and set(first.values()) <= {"calibration", "test"}
+def test_script_split_depends_on_package_and_roughly_follows_the_share():
+    splits = [script_split("maths-1", f"S{i:03d}") for i in range(400)]
+    assert 0.3 < splits.count("calibration") / 400 < 0.5 and set(splits) == {"calibration", "test"}
+    assert script_split("a", "S1") == script_split("a", "S1")
+    assert {script_split(f"pkg{i}", "S01") for i in range(20)} == {"calibration", "test"}
 
 
 def test_wilson_and_cer_values():
@@ -169,4 +167,4 @@ def test_write_and_load_thresholds_deterministic(tmp_path):
 def test_shipped_thresholds_file_is_uncalibrated():
     data = load_thresholds(ROOT / "eval" / "thresholds.json")
     assert data["status"] == "uncalibrated" and data["subjects"] == {} and data["tolerance"] == "K5"
-    assert data["calibration_sets"] == ["cbse-30-2-1-W1"] and json.loads(json.dumps(data)) == data
+    assert "calibration_sets" not in data and "sha256(package/script)" in data["split_rule"] and json.loads(json.dumps(data)) == data
