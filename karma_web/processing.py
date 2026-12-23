@@ -26,6 +26,7 @@ import re
 import time
 import uuid
 from collections import Counter
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -41,6 +42,8 @@ MIN_LINES_TO_DECIDE = 3                    # fewer lines than this at every angl
 MIN_TEXT_LAYER_CHARS = 20
 JOB_WAIT_S = 600.0                         # total inference deadline per background call
 MATHS_MAX_ATTEMPTS = 3
+MATHS_MAX_READS = 3                        # reads of one page in one run, however often it is turned
+MATHS_COVER_TOL = 0.005                    # page fraction: rounding between a text line and its maths line
 LAYOUT_NOTE = ("layout detector not run: trained on printed documents (DocLayNet), not validated on answer "
                "booklets; answer regions are drawn or accepted by the examiner")
 
@@ -221,15 +224,18 @@ def flag_blur(rows) -> None:
         r.quality = q
 
 
-def auto_score(s: Session, booklet_pk: int) -> dict | None:
+def auto_score(s: Session, booklet_pk: int, unread=None) -> dict | bool | None:
     """Machine draft scores for teacher snippet review, when the exam allows AI suggestions and has an active scheme.
-    A scoring failure is recorded and never blocks capture or manual marking."""
+    A scoring failure is recorded and never blocks capture or manual marking. When `unread()`, asked in the scoring
+    transaction, says a page still needs the maths reader, nothing is scored and False is returned."""
     from karma_web import autoscore, schemes_io
     from karma_web.db import Exam
     from karma_web.state import audited, load
     b = s.get(Booklet, booklet_pk)
     try:
         with audited(s) as log:
+            if unread is not None and unread():
+                return False
             e = s.get(Exam, b.exam_id, populate_existing=True)
             row = autoscore.active_scheme(s, b.exam_id)
             if not e.ai_suggestions or row is None:
@@ -395,7 +401,11 @@ def process_document(Sessions, settings, doc_pk: int) -> None:
                 s.commit()
             maths_note = ""                                      # maths reader stage (maths-routed exams only)
             if d.kind == "answer_booklet":
-                maths_note = _maths_pass(s, settings, d, [(p, r) for p, r, _ in todo])
+                keys, run = [(p, r) for p, r, _ in todo], _MathsRun()
+                maths_note = _maths_pass(s, settings, d, keys, run)
+                # a page turned since then is read before the booklet is scored
+                while auto_score(s, d.booklet_pk, lambda: _maths_due(s, settings, d, keys, run)[1]) is False:
+                    maths_note = _maths_pass(s, settings, d, keys, run)
             d = s.get(Document, doc_pk)
             notes = []
             if counts["pdf_text"]:
@@ -408,8 +418,6 @@ def process_document(Sessions, settings, doc_pk: int) -> None:
             if maths_note:
                 notes.append(maths_note)
             notes.append(LAYOUT_NOTE)
-            if d.kind == "answer_booklet":
-                auto_score(s, d.booklet_pk)
             with audited(s) as log:
                 d.status, d.message = "processed", "; ".join(notes)
                 d.pages_done = len(done)
@@ -518,53 +526,105 @@ def _maths_error(ex: Exception) -> str:
     return f"{type(ex).__name__}: {ex}"[:500]
 
 
-def _maths_pass(s: Session, settings, d: Document, keys: list[tuple[int, int]]) -> str:
-    """Persist each page attempt before inference and keep usable readings from a partial failure, marking the page
-    maths_incomplete. A busy or missing model, or a load that times out, gives the attempt back; a page cut short stays
-    pending until its last attempt."""
-    from karma_ml.hwr.recognizers import _merge_lines, _union
+@dataclass
+class _MathsRun:
+    """What one processing run remembers between maths passes."""
+    reads: Counter = field(default_factory=Counter)             # page -> reads started
+    settled: dict = field(default_factory=dict)                 # page -> _maths_state as this run left it
+    seen: set = field(default_factory=set)
+    unavailable: Exception | None = None                        # the ReadingUnavailable that stopped the reader
+    err: str = ""
+
+
+def _maths_state(row: DocumentPage) -> tuple:
+    """What a turn changes. Two turns restore the image and leave no attempts, but still clear the reading."""
+    return row.view_sha, row.maths_attempts, row.maths_lines is None, row.maths_incomplete
+
+
+def _covered(row: DocumentPage, boxes: list) -> bool:
+    """Is every answer line under a stored maths line? A complete reading has one per line box, so only a page turn
+    (of this page, or of an earlier one the answer continues from) leaves a line uncovered."""
+    tol, got = MATHS_COVER_TOL, [ln["box"] for ln in row.maths_lines]
+    return all(any(x - tol <= bx + bw / 2 <= x + w + tol and y - tol <= by + bh / 2 <= y + h + tol
+                   for x, y, w, h in got) for bx, by, bw, bh in boxes)
+
+
+def _maths_due(s: Session, settings, d: Document, keys: list[tuple[int, int]], run: _MathsRun) -> tuple[list, list]:
+    """(pages of `keys`, those to read now with their answer line boxes), from fresh rows: a page can be turned or
+    rescanned at any time. A page is due while unread, or when its complete reading misses a line the answer now has.
+    Both lists are empty for an exam the maths reader does not read. Call under the write lock."""
     from karma_web import autoscore
+    from karma_web.state import load
+
+    st = load(s, s.get(Booklet, d.booklet_pk))
+    if st.exam.reader_kind() != "maths" or not settings.maths_model:
+        return [], []
+    views = {(p.page_no, p.revision): p for p in s.scalars(
+        select(DocumentPage).where(DocumentPage.document_id == d.id).execution_options(populate_existing=True)).all()}
+    current = [k for k in ((p.page_no, p.revision) for p in st.capture.current()) if k in views]
+    sc = autoscore.active_scheme(s, st.exam.id)
+    spans = None
+    if sc is not None:
+        spans = {}
+        qids = {q["id"] for q in (sc.doc or {}).get("questions", [])}
+        for a in answer_areas([views[k] for k in current], views, qids):
+            spans.setdefault((a["page_no"], a["revision"]), []).append((a["y0"], a["y1"]))
+    rows, due = [], []
+    for k in keys:
+        if k not in current:
+            continue
+        row = views[k]
+        rows.append(row)
+        boxes = content_boxes(row, None if spans is None else spans.get(k, []))
+        if row.maths_lines is None:
+            unread = _maths_pending(row) and run.settled.get(k) != _maths_state(row)
+        else:
+            unread = not row.maths_incomplete and not _covered(row, boxes)
+        if unread:
+            due.append((row, boxes))
+    return rows, due
+
+
+def _maths_pass(s: Session, settings, d: Document, keys: list[tuple[int, int]], run: _MathsRun | None = None) -> str:
+    """Read pages until none is due, choosing the next one from fresh rows each time. Persist each page attempt before
+    inference and keep usable readings from a partial failure, marking the page maths_incomplete. A busy or missing
+    model, or a load that times out, gives the attempt back; a page cut short stays pending until its last attempt.
+    A page that fails is tried once in a run unless it is turned; one turned too often goes to the teacher."""
+    from karma_ml.hwr.recognizers import _merge_lines, _union
     from karma_web.state import WRITE_LOCK, audited, begin_write, load
 
+    run = run or _MathsRun()
     b = s.get(Booklet, d.booklet_pk)
-    st = load(s, b)
-    if st.exam.reader_kind() != "maths" or not settings.maths_model:
-        return ""
-    views = {(p.page_no, p.revision): p for p in s.scalars(
-        select(DocumentPage).where(DocumentPage.document_id == d.id)).all()}
-    current = {(p.page_no, p.revision) for p in st.capture.current()}
-    rows = [views[k] for k in keys if k in current and k in views]
-    todo = [r for r in rows if _maths_pending(r)]
-    if not todo:
-        return _maths_note(rows, "")
-    t0, done, err, unavailable = time.perf_counter(), 0, "", None
+    t0, done, picked = time.perf_counter(), 0, False
     key = name = settings.maths_model
     model = None
-    sc = autoscore.active_scheme(s, st.exam.id)
-    spans = {}
-    if sc is not None:
-        qids = {q["id"] for q in (sc.doc or {}).get("questions", [])}
-        for a in answer_areas(rows, views, qids):
-            spans.setdefault((a["page_no"], a["revision"]), []).append((a["y0"], a["y1"]))
 
-    for i, row in enumerate(todo, 1):
+    while True:
         with WRITE_LOCK:
             begin_write(s)
-            s.refresh(row)
-            page = (row.page_no, row.revision)
-            if not _maths_pending(row) or page not in {(p.page_no, p.revision) for p in load(s, b).capture.current()}:
+            rows, due = _maths_due(s, settings, d, keys, run)
+            if not due:
                 s.commit()
-                continue
-            boxes = content_boxes(row, None if sc is None else spans.get(page, []))
+                break
+            row, boxes = due[0]
+            page, picked = (row.page_no, row.revision), True
+            run.seen.add(page)
+            total = len(run.seen | {(r.page_no, r.revision) for r, _ in due})
             if not boxes:
                 row.maths_lines, row.maths_attempts, row.maths_incomplete = [], 0, False
                 s.commit()
                 done += 1
                 continue
-            if unavailable:
+            if row.maths_lines is not None:     # out of date: if it cannot be read again, the teacher reads it
+                row.maths_lines, row.maths_incomplete = None, True
+            capped = run.reads[page] >= MATHS_MAX_READS
+            if capped or run.unavailable:
+                row.maths_incomplete = row.maths_incomplete or capped
+                run.settled[page] = _maths_state(row)
                 s.commit()
                 continue
             sha = row.view_sha
+            run.reads[page] += 1
             row.maths_attempts += 1
             attempt = row.maths_attempts
             s.commit()
@@ -578,35 +638,38 @@ def _maths_pass(s: Session, settings, d: Document, keys: list[tuple[int, int]]) 
             px = [(int(x * w), int(y * h), int(round((x + bw) * w)), int(round((y + bh) * h)))
                   for x, y, bw, bh in boxes]
             merged = [_union(ln) for ln in _merge_lines(px)]
-            out, failures, unavailable = _read_maths_crops(model, key, img, merged, name)
+            out, failures, run.unavailable = _read_maths_crops(model, key, img, merged, name)
         except Exception as ex:
             out, failures = [], [{"error": _maths_error(ex)}]
-            unavailable = ex if isinstance(ex, reading.ReadingUnavailable) else None
+            run.unavailable = ex if isinstance(ex, reading.ReadingUnavailable) else None
         with audited(s) as log:
             s.refresh(row)
             if ((row.view_sha, row.maths_attempts) != (sha, attempt)
                     or page not in {(p.page_no, p.revision) for p in load(s, b).capture.current()}):
-                continue
+                continue                        # turned or rescanned meanwhile: chosen again if still current
             if failures:
-                err = failures[0]["error"]
+                run.err = failures[0]["error"]
                 log.append("system", "maths_reading_failed", doc_id=d.doc_id, booklet_id=b.booklet_id, model=name,
-                           page_no=page[0], revision=page[1], attempt=attempt, error=err, failures=failures)
+                           page_no=page[0], revision=page[1], attempt=attempt, error=run.err, failures=failures)
             # only a read that timed out counts: with no model, nothing of this page was read
-            refund = unavailable is not None and (model is None or not isinstance(unavailable, reading.ReadingTimedOut))
+            refund = run.unavailable is not None and (
+                model is None or not isinstance(run.unavailable, reading.ReadingTimedOut))
             if refund:
                 row.maths_attempts -= 1
                 row.maths_incomplete = row.maths_incomplete or len(failures) > 1    # a line failed before the model did
             last = not refund and attempt >= MATHS_MAX_ATTEMPTS
-            if not failures or out and (unavailable is None or last):
+            if not failures or out and (run.unavailable is None or last):
                 row.maths_lines, row.maths_attempts = out, 0
                 row.maths_incomplete = (bool(failures) or len(out) < len(merged)   # blank or 0.0: the reader gave up
                                         or any(not x["latex"].strip() or x["confidence"] <= 0 for x in out))
                 done += 1
-            d.message = f"maths reading: page {i} of {len(todo)}"
-    with audited(s) as log:
-        log.append("system", "maths_reading_done", doc_id=d.doc_id, booklet_id=b.booklet_id, model=name,
-                   pages=done, seconds=round(time.perf_counter() - t0, 2))
-    return _maths_note(rows, err)
+            run.settled[page] = _maths_state(row)
+            d.message = f"maths reading: page {len(run.seen)} of {total}"
+    if picked:
+        with audited(s) as log:
+            log.append("system", "maths_reading_done", doc_id=d.doc_id, booklet_id=b.booklet_id, model=name,
+                       pages=done, seconds=round(time.perf_counter() - t0, 2))
+    return _maths_note(rows, run.err)
 
 
 def _maths_note(rows, err: str) -> str:

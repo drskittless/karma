@@ -6,7 +6,7 @@ Agent: see `.claude/agents/` for canonical roles.
 ## Owns
 - Integrator (drskittless): `conftest.py`, `contracts/`, and the cross-lane tests `test_maths_stage.py`, `test_texteller_reader.py`, `test_paths.py`
 - Lane A (rajatgupta8845): `test_latex_linear.py`, `test_maths_limits.py`, `test_recognizers_lines.py`, `test_scoring.py`, `engine/`
-- Lane B (parthmehrotra-py): `test_acceptance.py`, `test_auto_mark.py`, `test_autoscore.py`, `test_compare_answers.py`, `test_config_limits.py`, `test_documents.py`, `test_exam_reader.py`, `test_mark_question.py`, `test_markers.py`, `test_marking_queue.py`, `test_roles_workflow.py`, `test_route_inventory.py`, `test_scheme_marks.py`, `test_spa.py`, `test_web_api.py`, `golden/` (exclusive), `workflow/`
+- Lane B (parthmehrotra-py): `test_acceptance.py`, `test_auto_mark.py`, `test_autoscore.py`, `test_compare_answers.py`, `test_config_limits.py`, `test_documents.py`, `test_exam_reader.py`, `test_mark_question.py`, `test_markers.py`, `test_marking_queue.py`, `test_page_turns.py`, `test_roles_workflow.py`, `test_route_inventory.py`, `test_scheme_marks.py`, `test_spa.py`, `test_web_api.py`, `golden/` (exclusive), `workflow/`
 
 ## Public API
 - `conftest.py` fixtures shared by all tests.
@@ -18,6 +18,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - Synthetic data and scratch databases only. Tests must not need private models unless explicitly gated.
 - `test_documents.py` covers queue upgrade, interrupted claims, clean restarts, crashes, busy-reader retries, concurrent rescans, write locks and background worker startup with scratch SQLite files. `held_work` is a spawned worker that pauses while the `hold` file exists; always remove the file or close the app.
 - `test_auto_mark.py` covers the Lane B exam opt-in, active workspace evidence, measured audit timing and replay with the fake marking service.
+- `test_page_turns.py` covers pages turned while their maths is being read, with stub readers and made-up lines.
 - `test_marking_queue.py` covers the background queue and the `KARMA_AUTO_MARKER` choice with fakes only; it holds workers with events and closes them.
 
 ## Test
