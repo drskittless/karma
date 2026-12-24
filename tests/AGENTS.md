@@ -6,7 +6,7 @@ Agent: see `.claude/agents/` for canonical roles.
 ## Owns
 - Integrator (drskittless): `conftest.py`, `contracts/`, and the cross-lane tests `test_maths_stage.py`, `test_texteller_reader.py`, `test_paths.py`
 - Lane A (rajatgupta8845): `test_latex_linear.py`, `test_maths_limits.py`, `test_recognizers_lines.py`, `test_scoring.py`, `engine/`
-- Lane B (parthmehrotra-py): `test_acceptance.py`, `test_auto_mark.py`, `test_autoscore.py`, `test_compare_answers.py`, `test_config_limits.py`, `test_documents.py`, `test_exam_reader.py`, `test_mark_question.py`, `test_markers.py`, `test_marking_queue.py`, `test_page_turns.py`, `test_roles_workflow.py`, `test_route_inventory.py`, `test_scheme_marks.py`, `test_spa.py`, `test_web_api.py`, `golden/` (exclusive), `workflow/`
+- Lane B (parthmehrotra-py): `test_acceptance.py`, `test_auto_mark.py`, `test_autoscore.py`, `test_compare_answers.py`, `test_config_limits.py`, `test_documents.py`, `test_exam_reader.py`, `test_mark_question.py`, `test_markers.py`, `test_marking_queue.py`, `test_page_turns.py`, `test_roles_workflow.py`, `test_route_inventory.py`, `test_scheme_marks.py`, `test_sheet_tester.py`, `test_spa.py`, `test_web_api.py`, `golden/` (exclusive), `workflow/`
 
 ## Public API
 - `conftest.py` fixtures shared by all tests.

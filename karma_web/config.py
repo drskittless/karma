@@ -21,6 +21,13 @@ def _unit_float(name: str, default: str) -> float:
     return v
 
 
+def _switch(name: str) -> bool:
+    raw = os.environ.get(name, "") or "off"
+    if raw not in ("on", "off"):
+        raise ValueError(f"{name} must be 'on' or 'off', got {raw!r}")
+    return raw == "on"
+
+
 @dataclass(frozen=True)
 class Settings:
     # Private app data (database, uploaded scans) lives outside OneDrive and outside the repository.
@@ -47,6 +54,8 @@ class Settings:
     # Which service auto-marks an exam that switched it on: "fake" (refers everything) or "real" (local models;
     # accuracy is uncalibrated, so it is off by default).
     auto_marker: str = field(default_factory=lambda: os.environ.get("KARMA_AUTO_MARKER", "fake"))
+    # Answer Sheet Tester: a trial page for teachers and admins that shows suggestions, never marks. Off by default.
+    sheet_tester: bool = field(default_factory=lambda: _switch("KARMA_SHEET_TESTER"))
     allowed_origins: tuple[str, ...] = field(default_factory=lambda: tuple(
         os.environ.get("KARMA_ALLOWED_ORIGINS", "http://127.0.0.1:5173,http://localhost:5173").split(",")))
 

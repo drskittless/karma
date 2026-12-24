@@ -141,6 +141,12 @@ export interface TryResult {
   reason: string; model: string; model_version: string; threshold: number; timings: Record<string, number>;
   lines_read: { text: string; confidence: number }[]; provisional: boolean;
 }
+export interface TesterBox { id: string; kind: "answer" | "evidence"; box: [number, number, number, number]; confidence: number; answer: string | null }
+export interface TesterPage { page_no: number; revision: number; checked: boolean; boxes: TesterBox[] }
+export interface TesterState {
+  models: { name: string; problem: string }[]; busy: boolean;
+  sheet: { id: string; status: "ready" | "running" | "stopping" | "done" | "cancelled" | "failed"; message: string; done: number; total: number; problems: string[]; pages: TesterPage[] } | null;
+}
 export interface AuditEntry { seq: number; timestamp: string; actor: string; action: string; data: Record<string, unknown>; hash: string }
 
 export class ApiError extends Error {
@@ -267,9 +273,18 @@ export const api = {
   markQuestion: (b: TryQuestion) => call<TryResult>("POST", "/mark-question", b),
   audit: (bookletId?: string) => call<{ verified: boolean; count: number; entries: AuditEntry[] }>("GET", `/audit${bookletId ? `?booklet_id=${encodeURIComponent(bookletId)}` : ""}`),
 
+  // Answer Sheet Tester (trial; the routes exist only when the server setting is on)
+  tester: () => call<TesterState>("GET", "/sheet-tester"),
+  testerUpload: (file: File) => call<TesterState>("POST", "/sheet-tester/sheet", undefined, fd({ file })),
+  testerTurn: (page: number, degrees: number) => call<TesterState>("POST", `/sheet-tester/pages/${page}/turn`, { degrees }),
+  testerRun: () => call<TesterState>("POST", "/sheet-tester/run"),
+  testerCancel: () => call<TesterState>("POST", "/sheet-tester/cancel"),
+  testerClear: () => call<TesterState>("DELETE", "/sheet-tester"),
+
   // Files need the Authorization header, so they are fetched as blobs and shown via object URLs.
-  fileUrl: async (sha: string): Promise<string> => {
-    const res = await fetch(`/api/files/${sha}`, { headers: { Authorization: `Bearer ${session.token}` } });
+  // A reference starting with "/" is an API path; anything else is the sha of a stored file.
+  fileUrl: async (ref: string): Promise<string> => {
+    const res = await fetch(`/api${ref.startsWith("/") ? ref : `/files/${ref}`}`, { headers: { Authorization: `Bearer ${session.token}` } });
     if (!res.ok) throw new ApiError(res.status, res.statusText);
     return URL.createObjectURL(await res.blob());
   },

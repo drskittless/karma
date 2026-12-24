@@ -44,6 +44,25 @@ def _render_pages(data: bytes, dpi: int) -> list[bytes]:
         doc.close()
 
 
+def check_page_sizes(data: bytes, dpi: int) -> None:
+    """Refuse a PDF with too many pages, or a page that would render to too many pixels, before rendering any."""
+    import pypdfium2 as pdfium
+    with _PDFIUM_LOCK:
+        try:
+            doc = pdfium.PdfDocument(data)
+        except Exception as e:
+            raise PdfError("this PDF is damaged, locked or cannot be read") from e
+        try:
+            if len(doc) > MAX_PAGES:
+                raise PdfError(f"PDF has {len(doc)} pages; the limit is {MAX_PAGES}")
+            for i in range(len(doc)):
+                w, h = doc.get_page_size(i)
+                if w * h * (dpi / 72) ** 2 > MAX_IMAGE_PIXELS:
+                    raise PdfError(f"page {i + 1} is too large")
+        finally:
+            doc.close()
+
+
 def image_to_png(data: bytes) -> bytes:
     """Accept a single rescanned page as PNG/JPEG/TIFF and store it as a colour PNG master."""
     from PIL import Image

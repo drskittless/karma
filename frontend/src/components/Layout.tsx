@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet } from "react-router-dom";
+import { api } from "../lib/api";
 import { can, ROLE_LABEL, useAuth } from "../lib/auth";
 import { useDemoMode } from "../lib/mode";
 
@@ -8,6 +9,7 @@ const NAV: { to: string; label: string; perm?: string; end?: boolean }[] = [
   { to: "/", label: "Dashboard", end: true },
   { to: "/rescans", label: "Rescan requests", perm: "capture" },
   { to: "/try", label: "Try one question", perm: "review_answers" },
+  { to: "/sheet-tester", label: "Answer Sheet Tester (trial)", perm: "review_answers" },
   { to: "/results", label: "Results & statistics", perm: "view_stats" },
   { to: "/users", label: "Users & assignments", perm: "manage_users" },
   { to: "/audit", label: "Audit log", perm: "view_audit" },
@@ -18,9 +20,14 @@ export default function Layout() {
   const { user, logout } = useAuth();
   const [demo, setDemo] = useDemoMode();
   const [open, setOpen] = useState(false);
+  const [tester, setTester] = useState(false);              // the server setting; off hides the trial page
+  const mayTest = can(user, "review_answers");
+  useEffect(() => {
+    if (mayTest) api.health().then((h) => setTester(!!h?.capabilities?.sheet_tester)).catch(() => undefined);
+  }, [mayTest]);
   const nav = ({ isActive }: { isActive: boolean }) =>
     `block rounded px-3 py-2 text-sm ${isActive ? "bg-indigo-800 font-semibold text-white" : "text-indigo-100 hover:bg-indigo-800/60"}`;
-  const items = NAV.filter((n) => !n.perm || can(user, n.perm) || (n.to === "/rescans" && can(user, "request_rescan") && user?.role !== "admin"));
+  const items = NAV.filter((n) => n.to !== "/sheet-tester" || tester).filter((n) => !n.perm || can(user, n.perm) || (n.to === "/rescans" && can(user, "request_rescan") && user?.role !== "admin"));
   return (
     <div className="min-h-screen md:flex">
       <aside className={`no-print bg-indigo-900 text-white md:sticky md:top-0 md:flex md:h-screen md:w-56 md:shrink-0 md:flex-col ${open ? "" : "max-md:hidden"}`}>

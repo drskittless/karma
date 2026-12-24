@@ -32,7 +32,8 @@ def health(s: DB, settings: Cfg):
                 "question_mapping": "suggested from question numbers read on the page; examiner accepts",
                 "ai_suggestions": "per examination, off by default; admin enables with a written authorisation",
                 "jobs": settings.job_mode,
-                "auto_marker": settings.auto_marker}}
+                "auto_marker": settings.auto_marker,
+                **({"sheet_tester": "trial: suggestions, not marks"} if settings.sheet_tester else {})}}
 
 
 @router.get("/api/settings")

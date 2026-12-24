@@ -4,7 +4,7 @@ Owner: Lane B (parthmehrotra-py), except `config.py` (integrator, drskittless).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Lane B: `__init__.py`, `api.py`, `auth.py`, `autoscore.py`, `db.py`, `demo.py`, `deps.py`, `errors.py`, `jobs.py`, `main.py`, `marking_queue.py`, `marking_service.py`, `migrate.py`, `pdfs.py`, `processing.py`, `purge.py`, `reading.py`, `schemas.py`, `scheme_flow.py`, `schemes_io.py`, `shadow_store.py`, `spa.py`, `state.py`, `storage.py`, `uploads.py`, `views.py`, `workspace_ops.py`, `xlsx.py`, `migrations/`, `routers/`
+- Lane B: `__init__.py`, `api.py`, `auth.py`, `autoscore.py`, `db.py`, `demo.py`, `deps.py`, `errors.py`, `jobs.py`, `main.py`, `marking_queue.py`, `marking_service.py`, `migrate.py`, `pdfs.py`, `processing.py`, `purge.py`, `reading.py`, `schemas.py`, `scheme_flow.py`, `schemes_io.py`, `shadow_store.py`, `sheet_tester.py`, `spa.py`, `state.py`, `storage.py`, `uploads.py`, `views.py`, `workspace_ops.py`, `xlsx.py`, `migrations/`, `routers/`
 - Integrator: `config.py`
 
 ## Public API
@@ -28,7 +28,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - An enabled exam evaluates confirmed regions against the signed scheme and current oriented page. Revalidate the exam, evidence and workspace under the write lock after the service returns.
 - Auto-marking goes through `marking_queue.MarkingQueue` (one thread in the API process, in memory; runs for `job_mode` `process` and `thread`, in the request for `inline`). `get_db` puts it in `Session.info["marking"]`. `views._workspace` reads the queue before checking that its state is current, so an answer no longer listed always shows its result. `KARMA_AUTO_MARKER=real` also treats a page with `text_source` "none" as unread unless confirmed blank.
 - A region box fits only the page image it was drawn on (`processing.shown_sha`). `POST .../regions` returns 409, writing nothing, when the optional `view_sha` is not that image. The queue keeps the image with each item (in memory), and a question whose page has turned since is referred without calling the marker. `workspace_ops.create_region` holds the database write lock from its checks to its one commit (`state.execute(..., commit=False)`), so the document worker cannot turn the page in between; a refusal rolls back.
-
+- `sheet_tester.py` (trial, `KARMA_SHEET_TESTER=on`, off by default) finds answer and evidence boxes on one uploaded sheet per user. It never touches exams, marks, the database or the audit log, and logs nothing. Files sit in `<app_dir>/sheet_tester` until "Clear all", a new upload or a restart (deleted at start-up even when off). One job, one model at a time. The trained models come only through its `Models` protocol; the loader belongs in `karma_ml/trained` (#63) and is not connected yet. It renders at 150 DPI whatever `KARMA_RENDER_DPI` says.
 - Interactive reads have three limits: 30 s waiting for a busy model, 120 s for the read, 300 s for a first load. Batch reads keep one deadline (`JOB_WAIT_S`); a batch model load waits `JOB_WAIT_S` for a busy model and has another `JOB_WAIT_S` to load.
 - `run_inference` runs each model's loads and reads on one long-lived daemon thread (a new thread per call leaks PyTorch threads and memory).
 - A busy or timed-out text model saves no row for pages still needing OCR; the document is `failed` and processing it again reads only those pages. The job retries at once, three attempts in total; then it stays `failed` until "Process again". A rescan or "Process again" while the job is waiting restarts that count.

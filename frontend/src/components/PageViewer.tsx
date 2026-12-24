@@ -4,14 +4,17 @@ import PageImage, { useFileUrl } from "./PageImage";
 import { Button } from "./ui";
 
 export interface DrawnBox { x: number; y: number; w: number; h: number }
+// A box to show on a page (fractions of the page). Labels sit outside the box, so they never cover the writing in it. `label` is always visible, so colour is never the only sign.
+export interface Overlay { id: string; page_no: number; box: [number, number, number, number]; label: string; detail: string; className: string; labelClassName: string; labelBelow?: boolean }
 
 // Full-page viewer with zoom and a drawing layer. Regions are stored as fractions of the page, so they stay
 // correct at any zoom level and render resolution.
-export default function PageViewer({ pages, regions, activeQuestion, drawEnabled, onDrawn, onSelectRegion, suggestions = [], onSelectSuggestion, onPageChange, goto, onRotate, thumbnails = false }: {
+export default function PageViewer({ pages, regions, activeQuestion, drawEnabled, onDrawn, onSelectRegion, suggestions = [], onSelectSuggestion, onPageChange, goto, onRotate, thumbnails = false, overlays = [], selectedOverlay, onSelectOverlay }: {
   pages: Page[]; regions: Region[]; activeQuestion: string | null; drawEnabled: boolean;
   onDrawn: (page: Page, box: DrawnBox) => void; onSelectRegion: (r: Region) => void;
   suggestions?: Suggestion[]; onSelectSuggestion?: (s: Suggestion) => void; onPageChange?: (p: Page) => void; goto?: number | null;
   onRotate?: (p: Page, degrees: number) => void; thumbnails?: boolean;
+  overlays?: Overlay[]; selectedOverlay?: string | null; onSelectOverlay?: (id: string) => void;
 }) {
   const [idx, setIdx] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -77,6 +80,16 @@ export default function PageViewer({ pages, regions, activeQuestion, drawEnabled
               className="absolute border-2 border-dashed border-amber-500 bg-amber-300/10 text-left"
               style={{ left: `${s.box[0] * 100}%`, top: `${s.box[1] * 100}%`, width: `${s.box[2] * 100}%`, height: `${s.box[3] * 100}%` }}>
               <span className="absolute right-0 top-0 rounded bg-amber-500 px-1 text-xs text-white">{s.question_id}? suggested</span>
+            </button>
+          ))}
+          {url && overlays.filter((o) => o.page_no === page.page_no).map((o) => (
+            <button key={o.id} onPointerDown={(e) => e.stopPropagation()} onClick={() => onSelectOverlay?.(o.id)}
+              title={o.detail} aria-label={`${o.label}. ${o.detail}`} aria-pressed={o.id === selectedOverlay}
+              className={`group absolute border-2 text-left focus:z-10 focus:outline-none focus:ring-2 focus:ring-indigo-400 hover:z-10 ${o.className} ${o.id === selectedOverlay ? "ring-4 ring-indigo-400" : ""}`}
+              style={{ left: `${o.box[0] * 100}%`, top: `${o.box[1] * 100}%`, width: `${o.box[2] * 100}%`, height: `${o.box[3] * 100}%` }}>
+              <span className={`pointer-events-none absolute left-0 whitespace-nowrap px-1 text-[11px] leading-4 text-white ${o.labelBelow ? "top-full" : o.box[1] < 0.02 ? "top-0" : "bottom-full"} ${o.labelClassName}`}>
+                {o.label}<span className="hidden group-hover:inline group-focus:inline"> · {o.detail}</span>
+              </span>
             </button>
           ))}
           {drag?.on === shown && <div className="pointer-events-none absolute border-2 border-dashed border-indigo-700 bg-indigo-400/20"
