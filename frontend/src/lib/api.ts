@@ -30,8 +30,9 @@ export interface MachineItem {
   page_no: number | null; revision: number | null; box: [number, number, number, number] | null; line: string;
   view_sha: string | null; status: "open" | "accepted" | "changed"; decided_by: string | null;
 }
+export interface PageImageRef { page_no: number; revision: number; view_sha: string }
 export interface MachineReview {
-  booklet_id: string; roll_number: string; threshold: number; released: boolean; marking_started: boolean; stale: boolean;
+  booklet_id: string; roll_number: string; threshold: number; released: boolean; marking_started: boolean; stale: boolean; reading: boolean;
   model_version: string; machine_draft_total: string; max_total: string | null;
   counts: { needs_teacher: number; confident_open: number; decided: number }; items: MachineItem[]; note: string;
 }
@@ -140,6 +141,21 @@ export interface TryResult {
   steps: { step: string; awarded: string; suggested: string | null; evidence_text: string; confidence: number; box: [number, number, number, number] | null }[];
   reason: string; model: string; model_version: string; threshold: number; timings: Record<string, number>;
   lines_read: { text: string; confidence: number }[]; provisional: boolean;
+}
+export interface TesterSuggestion { marks: string | null; reason: string; confidence: number | null; read: { text: string; confidence: number }[];
+  partial?: boolean; points?: { text: string; marks: string; state: "found" | "missing" | "teacher"; boxes: { page_no: number; box: [number, number, number, number] }[] }[];
+  final?: string; final_expected?: string; final_ok?: boolean | null; final_boxes?: { page_no: number; box: [number, number, number, number] }[] }
+export interface TesterBox {
+  id: string; kind: "answer" | "evidence" | "line" | "heading" | "number"; box: [number, number, number, number]; confidence: number; answer: string | null;
+  text?: string; reading?: string; reading_confidence?: number | null; question?: string | null; question_from?: "read" | "order" | "you" | null; label?: string; note?: string; suggestion?: TesterSuggestion | null;
+}
+export interface TesterQuestion { id: string; marks: string; text: string; expected: string; finals?: string[]; edited: boolean; page?: number; rule?: string; options: { description: string; marks: string; expected: string }[][] }
+export interface TesterReport { subject: "maths" | "english"; questions: number; parts: number; pages: number; pages_total: number; marks: string; printed_marks: number | null; problems: string[]; blocked: boolean }
+export interface TesterPage { page_no: number; revision: number; checked: boolean; boxes: TesterBox[] }
+export interface TesterState {
+  models: { name: string; problem: string }[]; busy: boolean;
+  paper: "scan" | "read" | null; scheme: "scan" | "read" | null; questions: TesterQuestion[]; scheme_report?: TesterReport | null;
+  sheet: { id: string; status: "ready" | "running" | "stopping" | "done" | "cancelled" | "failed"; message: string; done: number; total: number; problems: string[]; pages: TesterPage[] } | null;
 }
 export interface AuditEntry { seq: number; timestamp: string; actor: string; action: string; data: Record<string, unknown>; hash: string }
 
@@ -257,8 +273,8 @@ export const api = {
   proposals: (id: number) => call<Proposal[]>("GET", `/booklets/${id}/proposals`),
   machineReview: (id: number) => call<MachineReview>("GET", `/booklets/${id}/machine-review`),
   autoScore: (id: number) => call<MachineReview>("POST", `/booklets/${id}/auto-score`),
-  machineDecide: (mid: number, decision: Decision, reason = "") => call<MachineReview>("POST", `/machine-scores/${mid}/decide`, { decision, reason }),
-  approveConfident: (id: number) => call<MachineReview>("POST", `/booklets/${id}/approve-confident`),
+  machineDecide: (mid: number, decision: Decision, reason = "", view_sha?: string) => call<MachineReview>("POST", `/machine-scores/${mid}/decide`, { decision, reason, view_sha }),
+  approveConfident: (id: number, pages: PageImageRef[]) => call<MachineReview>("POST", `/booklets/${id}/approve-confident`, { pages }),
   setThreshold: (eid: number, threshold: number) => call<Exam>("PUT", `/exams/${eid}/review-threshold`, { threshold }),
   setReader: (eid: number, reader: Reader) => call<Exam>("PUT", `/exams/${eid}/reader`, { reader }),
   result: (id: number) => call<Result>("GET", `/booklets/${id}/result`),
@@ -267,9 +283,22 @@ export const api = {
   markQuestion: (b: TryQuestion) => call<TryResult>("POST", "/mark-question", b),
   audit: (bookletId?: string) => call<{ verified: boolean; count: number; entries: AuditEntry[] }>("GET", `/audit${bookletId ? `?booklet_id=${encodeURIComponent(bookletId)}` : ""}`),
 
+  // Answer Sheet Tester (trial; the routes exist only when the server setting is on)
+  tester: () => call<TesterState>("GET", "/sheet-tester"),
+  testerUpload: (file: File) => call<TesterState>("POST", "/sheet-tester/sheet", undefined, fd({ file })),
+  testerPaper: (kind: "paper" | "scheme", file: File) => call<TesterState>("POST", `/sheet-tester/${kind}/file`, undefined, fd({ file })),
+  testerQuestion: (id: string, marks: string, expected: string) => call<TesterState>("PUT", `/sheet-tester/questions/${encodeURIComponent(id)}`, { marks, expected }),
+  testerNumber: (answer: string, question: string | null) => call<TesterState>("PUT", `/sheet-tester/answers/${answer}`, { question }),
+  testerSuggest: (subject: "maths" | "english", answer: string | null) => call<TesterState>("POST", "/sheet-tester/suggest", { subject, answer }),
+  testerTurn: (page: number, degrees: number) => call<TesterState>("POST", `/sheet-tester/pages/${page}/turn`, { degrees }),
+  testerRun: (subject: "maths" | "english") => call<TesterState>("POST", "/sheet-tester/run", { subject }),
+  testerCancel: () => call<TesterState>("POST", "/sheet-tester/cancel"),
+  testerClear: () => call<TesterState>("DELETE", "/sheet-tester"),
+
   // Files need the Authorization header, so they are fetched as blobs and shown via object URLs.
-  fileUrl: async (sha: string): Promise<string> => {
-    const res = await fetch(`/api/files/${sha}`, { headers: { Authorization: `Bearer ${session.token}` } });
+  // A reference starting with "/" is an API path; anything else is the sha of a stored file.
+  fileUrl: async (ref: string): Promise<string> => {
+    const res = await fetch(`/api${ref.startsWith("/") ? ref : `/files/${ref}`}`, { headers: { Authorization: `Bearer ${session.token}` } });
     if (!res.ok) throw new ApiError(res.status, res.statusText);
     return URL.createObjectURL(await res.blob());
   },

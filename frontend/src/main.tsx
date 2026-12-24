@@ -17,6 +17,7 @@ import RescansPage from "./pages/RescansPage";
 import SettingsPage from "./pages/SettingsPage";
 import ReviewPage from "./pages/ReviewPage";
 import TryQuestionPage from "./pages/TryQuestionPage";
+import SheetTesterPage from "./pages/SheetTesterPage";
 
 function Routed() {
   const { user, ready } = useAuth();
@@ -32,6 +33,7 @@ function Routed() {
         <Route path="booklets/:id/report" element={<ReportPage />} />
         <Route path="booklets/:id/review" element={<ReviewPage />} />
         <Route path="try" element={<TryQuestionPage />} />
+        <Route path="sheet-tester" element={<SheetTesterPage />} />
         <Route path="audit" element={<AuditPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="results" element={<ResultsPage />} />

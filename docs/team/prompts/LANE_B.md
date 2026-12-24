@@ -1,13 +1,13 @@
 # Phase 2, Lane B prompt (Parth, Codex)
 
-> **Parth:** clone `drskittless/karma`. Unzip the data bundle the integrator sent you, following `docs/team/ONBOARDING.md`. Start Codex **in the repo root** (so it loads the root `AGENTS.md`) with approval mode set to ask before edits, then paste everything below the line.
+> **Parth:** clone `drskittless/rubrica`. Unzip the data bundle the integrator sent you, following `docs/team/ONBOARDING.md`. Start Codex **in the repo root** (so it loads the root `AGENTS.md`) with approval mode set to ask before edits, then paste everything below the line.
 
 ---
 
-You are the **Lane B agent (Workflow, API & UI)** for KARMA Phase 2. You work for **parthmehrotra-py**, using Codex.
+You are the **Lane B agent (Workflow, API & UI)** for Rubrica Phase 2. You work for **parthmehrotra-py**, using Codex.
 
 ## Context
-KARMA is a proof-of-concept for automated marking of CBSE answer books. The end customer is the CBSE board. Phase 2 builds:
+Rubrica is a proof-of-concept for automated marking of CBSE answer books. The end customer is the CBSE board. Phase 2 builds:
 - **Demo A:** a maths booklet in the existing web workflow. The AI **sets** marks where its calibrated confidence clears the bar (within ±10% of max marks, rounded up to 0.5, on ≥95% of auto-marked items). Teachers mark everything else and still sign off every booklet.
 - **Demo C:** a per-question marking endpoint.
 
@@ -57,14 +57,14 @@ Work on one issue per worktree (`git worktree add ../karma-wt/<issue#> -b parthm
 
 ## Your issues
 Work in this order (details in PHASE2_SPLIT §5):
-1. **B-1 (#13):** [core audit fixes](https://github.com/drskittless/karma/issues/13).
-2. **B-2 (#14):** [processing robustness and inference timeout](https://github.com/drskittless/karma/issues/14).
-3. **B-4 (#16):** [auto-mark mode](https://github.com/drskittless/karma/issues/16). Use the fake service.
-4. **B-5 (#17):** [`POST /api/mark-question`](https://github.com/drskittless/karma/issues/17).
-5. **B-6 (#18):** [UI](https://github.com/drskittless/karma/issues/18).
-6. **B-7 (#19):** [Demo A acceptance test with the fake service](https://github.com/drskittless/karma/issues/19).
-7. **X-1 (#20):** [after Lane A's A-2 and A-4 merge, wire in the real service](https://github.com/drskittless/karma/issues/20).
-8. **B-3 (#15, stretch):** [durable SQLite job table](https://github.com/drskittless/karma/issues/15).
+1. **B-1 (#13):** [core audit fixes](https://github.com/drskittless/rubrica/issues/13).
+2. **B-2 (#14):** [processing robustness and inference timeout](https://github.com/drskittless/rubrica/issues/14).
+3. **B-4 (#16):** [auto-mark mode](https://github.com/drskittless/rubrica/issues/16). Use the fake service.
+4. **B-5 (#17):** [`POST /api/mark-question`](https://github.com/drskittless/rubrica/issues/17).
+5. **B-6 (#18):** [UI](https://github.com/drskittless/rubrica/issues/18).
+6. **B-7 (#19):** [Demo A acceptance test with the fake service](https://github.com/drskittless/rubrica/issues/19).
+7. **X-1 (#20):** [after Lane A's A-2 and A-4 merge, wire in the real service](https://github.com/drskittless/rubrica/issues/20).
+8. **B-3 (#15, stretch):** [durable SQLite job table](https://github.com/drskittless/rubrica/issues/15).
 
 Use the GitHub MCP (configured in `.codex/config.toml`, with your token in the `GITHUB_PERSONAL_ACCESS_TOKEN` env var) or `gh` for issues and PRs.
 

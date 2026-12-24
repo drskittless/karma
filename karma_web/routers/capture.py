@@ -5,8 +5,9 @@ from sqlalchemy import select
 
 from karma.access import Role
 from karma_web import pdfs, processing, storage
-from karma_web.db import Booklet, Exam, Region, RegionSuggestion, RescanRequest, SchemeRow
+from karma_web.db import Booklet, Exam, MachineScore, Region, RegionSuggestion, RescanRequest, SchemeRow
 from karma_web.deps import assigned, booklet_or_404, Cfg, DB, exam_for, JobsDep, Me, need, open_exam
+from karma_web.jobs import enqueue
 from karma_web.schemas import BookletPatchIn, RescanRequestIn, RotateIn, WithdrawIn
 from karma_web.state import audited, execute, load
 from karma_web.uploads import read_upload
@@ -189,9 +190,10 @@ def rescan_requests(u: Me, s: DB, status: str = "open"):
 
 
 @router.post("/api/booklets/{bid}/pages/{page_no}/rotate")
-def rotate_page(bid: int, page_no: int, body: RotateIn, u: Me, s: DB, settings: Cfg):
+def rotate_page(bid: int, page_no: int, body: RotateIn, u: Me, s: DB, settings: Cfg, jobs: JobsDep):
     """Rotate the working copy (the original scan is untouched). Refused once answer regions exist on that
-    page revision, because their coordinates are relative to the current orientation."""
+    page revision, because their coordinates are relative to the current orientation. Open machine drafts of the
+    whole booklet go too (their boxes may no longer fit) and the booklet is queued to be scored again."""
     need(u, "capture")
     b = booklet_or_404(s, bid, u)
     open_exam(s, b.exam_id)
@@ -208,6 +210,11 @@ def rotate_page(bid: int, page_no: int, body: RotateIn, u: Me, s: DB, settings: 
         s.query(RegionSuggestion).filter(RegionSuggestion.booklet_id == b.id, RegionSuggestion.page_no == page_no,
                                          RegionSuggestion.revision == body.revision,
                                          RegionSuggestion.status == "open").delete()
+        removed = s.query(MachineScore).filter(MachineScore.booklet_id == b.id,        # every page: answers continue
+                                               MachineScore.status == "open").delete()
+        d = processing.booklet_document(s, b.id)
+        enqueue(s, d)
         log.append(u.username, "page_rotated", booklet_id=b.booklet_id, page_no=page_no,
-                   revision=body.revision, degrees=body.degrees % 360, rotation=v.rotation)
+                   revision=body.revision, degrees=body.degrees % 360, rotation=v.rotation, removed_drafts=removed)
+    jobs.after_commit(s, d)
     return booklet_detail(bid, u, s)

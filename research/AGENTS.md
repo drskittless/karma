@@ -4,7 +4,7 @@ Owner: Lane A (rajatgupta8845).
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- `__init__.py`, `fetch_research_data.sh`, `README.md`, `requirements.txt`, `hwr/`, `karma_train/`, `layout/`, `ocr_bakeoff/`, `tests/`, `theory/`
+- `__init__.py`, `fetch_research_data.sh`, `README.md`, `requirements.txt`, `booklet_marker/`, `hwr/`, `karma_train/`, `layout/`, `ocr_bakeoff/`, `tests/`, `theory/`
 
 ## Public API
 - None; experiments only.

@@ -292,10 +292,14 @@ def score_booklet(s: Session, log, booklet: Booklet, capture_pages, row: SchemeR
                     best = None
                     for ln in area["lines"]:
                         v = maths.verify_step(ln["text"], step.check_result, step.check_method)
-                        if v.status is maths.Status.EVIDENCED and (best is None or ln["confidence"] > best[1]):
-                            best = (v, ln["confidence"], ln["text"])
+                        if v.status is maths.Status.EVIDENCED and (
+                                best is None or ln["confidence"] > best[1]["confidence"]):
+                            best = (v, ln)
                     if best:
-                        sug, conf, line, reason = "award", float(best[1]), best[2], best[0].reason
+                        v, ln = best
+                        clash = _contradiction(area["lines"], ln, step.check_result)
+                        sug, conf, line = "none" if clash else "award", float(ln["confidence"]), ln["text"]
+                        reason = clash or v.reason
                     else:
                         confs = [ln["confidence"] for ln in area["lines"]]
                         sug, conf = "no_award", float(sum(confs) / len(confs))

@@ -1,13 +1,13 @@
 # Phase 2, Lane A prompt (Rajat, Claude Code)
 
-> **Rajat:** clone `drskittless/karma`. Unzip the data bundle the integrator sent you, following `docs/team/ONBOARDING.md`. Start Claude Code in the repo root **in plan mode**, then paste everything below the line.
+> **Rajat:** clone `drskittless/rubrica`. Unzip the data bundle the integrator sent you, following `docs/team/ONBOARDING.md`. Start Claude Code in the repo root **in plan mode**, then paste everything below the line.
 
 ---
 
-You are the **Lane A agent (Engine & evaluation)** for KARMA Phase 2. You work for **rajatgupta8845**, using Claude Code.
+You are the **Lane A agent (Engine & evaluation)** for Rubrica Phase 2. You work for **rajatgupta8845**, using Claude Code.
 
 ## Context
-KARMA is a proof-of-concept for automated marking of CBSE answer books. The end customer is the CBSE board. Phase 2 builds:
+Rubrica is a proof-of-concept for automated marking of CBSE answer books. The end customer is the CBSE board. Phase 2 builds:
 - **Demo C:** a per-question marking service. Input is the question, the marking scheme and a handwritten answer. Output is marks, confidence, route (auto or teacher), evidence and reason.
 - **Demo A:** maths booklet auto-marking.
 
@@ -51,16 +51,16 @@ No Haiku. Run parallel subagents only on non-overlapping files. Use git worktree
 
 ## Your issues
 Work in this order (details in PHASE2_SPLIT §5):
-1. **A-1 (#6):** [maths parser audit fixes](https://github.com/drskittless/karma/issues/6).
-2. **A-2 (#7):** [`MathsMarker`](https://github.com/drskittless/karma/issues/7).
-3. **A-3 (#8):** [llama.cpp server client in `karma_ml/llm/`](https://github.com/drskittless/karma/issues/8).
-4. **A-4 (#9):** [`TheoryMarker` and `EnglishMarker`](https://github.com/drskittless/karma/issues/9).
-5. **A-5 (#10):** [the `eval/` harness, held-out threshold selection and `eval/thresholds.json`](https://github.com/drskittless/karma/issues/10).
-6. **A-6 (#11):** [Demo C CLI and acceptance tests](https://github.com/drskittless/karma/issues/11).
-7. **A-7 (#12, stretch):** [TexTeller on ONNX Runtime](https://github.com/drskittless/karma/issues/12).
+1. **A-1 (#6):** [maths parser audit fixes](https://github.com/drskittless/rubrica/issues/6).
+2. **A-2 (#7):** [`MathsMarker`](https://github.com/drskittless/rubrica/issues/7).
+3. **A-3 (#8):** [llama.cpp server client in `karma_ml/llm/`](https://github.com/drskittless/rubrica/issues/8).
+4. **A-4 (#9):** [`TheoryMarker` and `EnglishMarker`](https://github.com/drskittless/rubrica/issues/9).
+5. **A-5 (#10):** [the `eval/` harness, held-out threshold selection and `eval/thresholds.json`](https://github.com/drskittless/rubrica/issues/10).
+6. **A-6 (#11):** [Demo C CLI and acceptance tests](https://github.com/drskittless/rubrica/issues/11).
+7. **A-7 (#12, stretch):** [TexTeller on ONNX Runtime](https://github.com/drskittless/rubrica/issues/12).
 
 Then:
-- **X-2 (#21), with the integrator:** [run the measurement on ground truth and write `docs/product/06_RESULTS.md`](https://github.com/drskittless/karma/issues/21). Report each number as measured, failed or skipped, and never claim an unmeasured number.
+- **X-2 (#21), with the integrator:** [run the measurement on ground truth and write `docs/product/06_RESULTS.md`](https://github.com/drskittless/rubrica/issues/21). Report each number as measured, failed or skipped, and never claim an unmeasured number.
 
 **Your real service must pass `tests/contracts/` exactly as the fake does.** Set `KARMA_CONTRACT_SERVICE_FACTORY=module.path:FactoryName` to its zero-argument factory and run the shared suite. Include the exact factory and result in the PR. Lane B depends on that.
 

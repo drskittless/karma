@@ -1,6 +1,6 @@
-# KARMA
+# Rubrica
 
-KARMA is a local CPU proof of concept for automated marking of CBSE answer books. The system marks only where measured confidence clears the target; teachers mark referred work and sign off, and an admin publishes. Student data and model weights stay outside this public repository, except the three listed in `research/karma_train/models/AGENTS.md`.
+Rubrica is a local CPU proof of concept for automated marking of CBSE answer books. The project was formerly called KARMA; the code packages (`karma`, `karma_web`, `karma_ml`) and `KARMA_*` settings keep the old name. The system marks only where measured confidence clears the target; teachers mark referred work and sign off, and an admin publishes. Student data and model weights stay outside this public repository, except the three listed in `research/karma_train/models/AGENTS.md`.
 
 ## Start here
 

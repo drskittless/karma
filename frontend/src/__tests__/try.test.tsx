@@ -36,7 +36,7 @@ describe("Try one question", () => {
     await open();
     expect(screen.getByRole("button", { name: "Mark this answer" })).toBeDisabled();
     await mark();
-    expect(await screen.findByText("Marked by KARMA")).toBeInTheDocument();
+    expect(await screen.findByText("Marked by Rubrica")).toBeInTheDocument();
     expect(screen.getByText("Confidence 99.60%")).toBeInTheDocument();
     expect(screen.getAllByText("(B)")).toHaveLength(2);
     expect(sent[0]).toMatchObject({ max_marks: "1", answer_image: btoa("x"), steps: [{ id: "S1", kind: "mcq", accepted: ["B", "23"] }] });
@@ -46,14 +46,14 @@ describe("Try one question", () => {
     await mark();
     expect(await screen.findByText("Goes to a teacher")).toBeInTheDocument();
     expect(screen.getByText(/Suggested for the teacher: 1 \/ 2\. This is not a mark\./)).toBeInTheDocument();
-    expect(screen.queryByText("Marked by KARMA")).toBeNull();
+    expect(screen.queryByText("Marked by Rubrica")).toBeNull();
   });
   it("clears the result when the question changes", async () => {
     await open();
     await mark();
-    await screen.findByText("Marked by KARMA");
+    await screen.findByText("Marked by Rubrica");
     await userEvent.type(screen.getByLabelText("Question"), "!");
-    expect(screen.queryByText("Marked by KARMA")).toBeNull();
+    expect(screen.queryByText("Marked by Rubrica")).toBeNull();
   });
   it("shows the server's message when the reader is busy", async () => {
     await open("teacher", { detail: "another answer is being marked; try again shortly" }, 503);

@@ -33,7 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from karma_web import pdfs, reading, storage
-from karma_web.db import Booklet, Document, DocumentPage
+from karma_web.db import Booklet, Document, DocumentJob, DocumentPage
 from karma_web.jobs import Jobs as Jobs, enqueue
 
 KINDS = ("answer_booklet", "question_paper", "answer_key")
@@ -78,6 +78,12 @@ def current_document(s: Session, exam_id: int, kind: str) -> Document | None:
 
 def booklet_document(s: Session, booklet_pk: int) -> Document | None:
     return s.scalars(select(Document).where(Document.booklet_pk == booklet_pk).order_by(Document.id.desc())).first()
+
+
+def being_read(s: Session, booklet_pk: int) -> bool:
+    """Whether the booklet's document is waiting or being read: it then has a job row."""
+    d = booklet_document(s, booklet_pk)
+    return d is not None and s.scalar(select(DocumentJob.document_id).where(DocumentJob.document_id == d.id)) is not None
 
 
 def page_views(s: Session, booklet_pk: int) -> dict[tuple[int, int], DocumentPage]:
@@ -541,12 +547,20 @@ def _maths_state(row: DocumentPage) -> tuple:
     return row.view_sha, row.maths_attempts, row.maths_lines is None, row.maths_incomplete
 
 
-def _covered(row: DocumentPage, boxes: list) -> bool:
-    """Is every answer line under a stored maths line? A complete reading has one per line box, so only a page turn
-    (of this page, or of an earlier one the answer continues from) leaves a line uncovered."""
+def _covered(row: DocumentPage, boxes: list, spans=None) -> bool:
+    """Is every answer line under a stored maths line of its own answer? With `spans` [(y0, y1)] of the answers on the
+    page, a maths line belongs to an answer by its centre (as in answer_areas), so a tall box of the next answer does
+    not count. A line goes uncovered after a page turn (of this page, or of an earlier one the answer continues from),
+    or when it is merged into a box of another answer."""
     tol, got = MATHS_COVER_TOL, [ln["box"] for ln in row.maths_lines]
-    return all(any(x - tol <= bx + bw / 2 <= x + w + tol and y - tol <= by + bh / 2 <= y + h + tol
-                   for x, y, w, h in got) for bx, by, bw, bh in boxes)
+    for bx, by, bw, bh in boxes:
+        cx, cy = bx + bw / 2, by + bh / 2
+        over = [y + h / 2 for x, y, w, h in got
+                if x - tol <= cx <= x + w + tol and y - tol <= cy <= y + h + tol]
+        mine = [(a, b) for a, b in spans or [] if a <= cy <= b] or [(0, 1)]   # two where answers meet
+        if not all(any(a - tol <= m <= b + tol for m in over) for a, b in mine):
+            return False
+    return True
 
 
 def _maths_due(s: Session, settings, d: Document, keys: list[tuple[int, int]], run: _MathsRun) -> tuple[list, list]:
@@ -575,11 +589,12 @@ def _maths_due(s: Session, settings, d: Document, keys: list[tuple[int, int]], r
             continue
         row = views[k]
         rows.append(row)
-        boxes = content_boxes(row, None if spans is None else spans.get(k, []))
+        page_spans = None if spans is None else spans.get(k, [])
+        boxes = content_boxes(row, page_spans)
         if row.maths_lines is None:
             unread = _maths_pending(row) and run.settled.get(k) != _maths_state(row)
         else:
-            unread = not row.maths_incomplete and not _covered(row, boxes)
+            unread = not row.maths_incomplete and not _covered(row, boxes, page_spans)
         if unread:
             due.append((row, boxes))
     return rows, due

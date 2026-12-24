@@ -58,6 +58,27 @@
     "title": "AiConfigIn",
     "type": "object"
    },
+   "ApproveIn": {
+    "properties": {
+     "pages": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/PageImageIn"
+        },
+        "maxItems": 64,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pages"
+     }
+    },
+    "title": "ApproveIn",
+    "type": "object"
+   },
    "AssignmentsIn": {
     "properties": {
      "user_ids": {
@@ -466,6 +487,18 @@
       "maxLength": 500,
       "title": "Reason",
       "type": "string"
+     },
+     "view_sha": {
+      "anyOf": [
+       {
+        "pattern": "^[0-9a-f]{64}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "View Sha"
      }
     },
     "required": [
@@ -866,6 +899,30 @@
      "expected_revision"
     ],
     "title": "NotCountedIn",
+    "type": "object"
+   },
+   "PageImageIn": {
+    "properties": {
+     "page_no": {
+      "title": "Page No",
+      "type": "integer"
+     },
+     "revision": {
+      "title": "Revision",
+      "type": "integer"
+     },
+     "view_sha": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "View Sha",
+      "type": "string"
+     }
+    },
+    "required": [
+     "page_no",
+     "revision",
+     "view_sha"
+    ],
+    "title": "PageImageIn",
     "type": "object"
    },
    "ReaderIn": {
@@ -1439,7 +1496,7 @@
   }
  },
  "info": {
-  "title": "KARMA — Intelligent Examination Evaluation System",
+  "title": "Rubrica — Intelligent Examination Evaluation System",
   "version": "0.1.0"
  },
  "openapi": "3.1.0",
@@ -1907,6 +1964,23 @@
       }
      }
     ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/ApproveIn"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     }
+    },
     "responses": {
      "200": {
       "content": {
@@ -2172,7 +2246,7 @@
   },
   "/api/booklets/{bid}/pages/{page_no}/rotate": {
    "post": {
-    "description": "Rotate the working copy (the original scan is untouched). Refused once answer regions exist on that\npage revision, because their coordinates are relative to the current orientation.",
+    "description": "Rotate the working copy (the original scan is untouched). Refused once answer regions exist on that\npage revision, because their coordinates are relative to the current orientation. Open machine drafts of the\nwhole booklet go too (their boxes may no longer fit) and the booklet is queued to be scored again.",
     "operationId": "rotate_page_api_booklets__bid__pages__page_no__rotate_post",
     "parameters": [
      {

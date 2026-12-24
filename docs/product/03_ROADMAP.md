@@ -1,4 +1,4 @@
-# KARMA: what needs doing
+# Rubrica: what needs doing
 
 *Last updated 2026-12-21. Target: **a small prototype within a few days**, as two separate demos (A and C), on the CPU-only dev laptop with local models.*
 

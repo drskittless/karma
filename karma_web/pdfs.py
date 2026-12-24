@@ -44,6 +44,25 @@ def _render_pages(data: bytes, dpi: int) -> list[bytes]:
         doc.close()
 
 
+def check_page_sizes(data: bytes, dpi: int) -> None:
+    """Refuse a PDF with too many pages, or a page that would render to too many pixels, before rendering any."""
+    import pypdfium2 as pdfium
+    with _PDFIUM_LOCK:
+        try:
+            doc = pdfium.PdfDocument(data)
+        except Exception as e:
+            raise PdfError("this PDF is damaged, locked or cannot be read") from e
+        try:
+            if len(doc) > MAX_PAGES:
+                raise PdfError(f"PDF has {len(doc)} pages; the limit is {MAX_PAGES}")
+            for i in range(len(doc)):
+                w, h = doc.get_page_size(i)
+                if w * h * (dpi / 72) ** 2 > MAX_IMAGE_PIXELS:
+                    raise PdfError(f"page {i + 1} is too large")
+        finally:
+            doc.close()
+
+
 def image_to_png(data: bytes) -> bytes:
     """Accept a single rescanned page as PNG/JPEG/TIFF and store it as a colour PNG master."""
     from PIL import Image
@@ -112,6 +131,32 @@ def simple_text_pdf(pages: list[list[str]]) -> bytes:
         out.write(f"{off:010d} 00000 n \n".encode())
     out.write(f"trailer\n<< /Size {len(all_objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
     return out.getvalue()
+
+
+def text_pieces(data: bytes) -> list[tuple]:
+    """Every piece of text with its place: (page, x0, y0, x1, y1, text) in page fractions from the top left."""
+    import pypdfium2 as pdfium
+    out = []
+    try:
+        with _PDFIUM_LOCK:
+            doc = pdfium.PdfDocument(data)
+            try:
+                for number in range(min(len(doc), MAX_PAGES)):
+                    page = doc[number]
+                    w, h = page.get_size()
+                    layer = page.get_textpage()
+                    for i in range(min(layer.count_rects(), 5000)):
+                        left, bottom, right, top = layer.get_rect(i)
+                        text = " ".join(layer.get_text_bounded(left, bottom, right, top).split())
+                        if text and w > 0 and h > 0:
+                            out.append((number + 1, left / w, 1 - top / h, right / w, 1 - bottom / h, text))
+                    layer.close()
+                    page.close()
+            finally:
+                doc.close()
+    except pdfium.PdfiumError:
+        return []
+    return out
 
 
 def page_texts(data: bytes) -> list[str]:

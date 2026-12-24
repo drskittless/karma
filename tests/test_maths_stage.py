@@ -283,6 +283,7 @@ def test_rotate_clears_maths_lines_for_rereading(client, H, settings):
     b = _upload(client, H, e)
     S, doc_pk, pages = _pages(settings, b["document"]["doc_id"])
     assert pages[0][2]
+    client.app.state.jobs.mode = "off"                   # a turn queues the booklet: look before it is read again
     r = client.post(f"/api/booklets/{b['id']}/pages/1/rotate", json={"revision": 1, "degrees": 90}, headers=H["scanner"])
     assert r.status_code == 200
     _, _, pages = _pages(settings, b["document"]["doc_id"])

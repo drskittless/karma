@@ -1,5 +1,5 @@
 from eval.metrics import summarise
-from eval.report import MetricRow, NOT_READY, PackageRow, build_report, package_markdown, to_markdown
+from eval.report import MetricRow, NOT_READY, PackageRow, build_report, limits_markdown, package_markdown, to_markdown
 import pytest
 
 
@@ -9,7 +9,8 @@ def by_name(rows):
 
 def summary(n=100, n_auto=60, accuracy=0.97, mark_coverage=0.5):
     return {"n": n, "n_auto": n_auto, "coverage": n_auto / n, "mark_coverage": mark_coverage, "accuracy": accuracy,
-            "wilson_lower": 0.9, "refer_rate": 1 - n_auto / n}
+            "wilson_lower": 0.9, "refer_rate": 1 - n_auto / n, "same": n_auto - min(n_auto, 3), "more": min(n_auto, 3),
+            "less": 0, "mean_difference": 0.05 if n_auto else None}
 
 
 def test_no_data_skips_every_real_metric_with_reason():
@@ -71,3 +72,17 @@ def test_blank_and_skipped_counts_and_cer_reason_are_reported():
     got = by_name(build_report(summary(), n_blank=4, n_skipped=7, cer_reason="no reader"))
     assert "4 blank answers and 7 skipped items not evaluated" in got["Refer rate"].note
     assert got["CER (handwriting)"].note == "no reader" and got["CER (handwriting)"].status == "skipped"
+
+
+def test_exact_marks_are_reported_beside_the_tolerance():
+    rows = by_name(build_report(summary()))
+    assert rows["More marks than the teacher"].value == 3 / 60 and rows["More marks than the teacher"].note.startswith("3 of 60")
+    assert rows["Same marks as the teacher"].value == 57 / 60 and rows["Average difference in marks"].value == 0.05
+    none = by_name(build_report(summary(n_auto=0, accuracy=None)))
+    assert none["More marks than the teacher"].status == none["Average difference in marks"].status == "skipped"
+
+
+def test_limits_table_is_in_order_and_only_there_when_measured():
+    md = limits_markdown({0.99: summary(n_auto=0, accuracy=None), 0.9: summary()})
+    assert md.splitlines()[2:] == ["| 90% | 60 | 57 | 3 | 0 | 40 |", "| 99% | 0 | 0 | 0 | 0 | 100 |"]
+    assert "| Limit |" in to_markdown([], None, {0.9: summary()}) and "| Limit |" not in to_markdown([])
