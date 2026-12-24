@@ -1,9 +1,14 @@
-"""Model 1: answer-region detector. Faster R-CNN MobileNetV3-FPN (COCO-pretrained) fine-tuned on booklet pages.
+"""Two-stage detector. Faster R-CNN MobileNetV3-FPN (COCO-pretrained) fine-tuned on CPU.
 
-Classes: answer_region (green boxes) and evidence (orange boxes). Split by whole booklet (config.VAL_STUDENTS).
-CPU-only. Writes weights/trained/region_detector/{best.pt,last.pt,metrics.json}; log in runs/.
-    python -m research.karma_train.train_detector --epochs 20
-    python -m research.karma_train.train_detector --resume
+--task regions  : stage A, answer_region (green) boxes on full pages. Green boxes cover the whole booklet.
+--task evidence : stage B, evidence (orange) boxes inside answer-region crops. Only regions that hold at least one
+                  evidence box (by its `parent` id) are used: evidence was annotated only for assessed questions, so
+                  most regions are unlabelled, not empty, and must not be trained as background.
+Split by whole booklet (config.VAL_STUDENTS); config.EXCLUDE never used. Pages are already examiner-ink masked.
+Writes weights/trained/{region,evidence}_detector/{best.pt,last.pt,metrics.json}; log in runs/.
+    python -m research.karma_train.train_detector --task regions --epochs 12 --batch 1
+    python -m research.karma_train.train_detector --task evidence --epochs 25 --batch 1 [--resume]
+Memory: one training at a time; --batch 1 keeps peak use near 2 GB.
 """
 import argparse
 import json
@@ -21,9 +26,22 @@ from torchvision.transforms.functional import to_tensor
 from . import config as C
 
 
-def build_model(num_classes=len(C.DET_CLASSES), coco=True):
+# name -> (config attribute of the output dir, class names, min_size, max_size, max detections)
+TASKS = {
+    "regions": ("REGION_DETECTOR", ["__background__", "answer_region"], 640, 960, 40),
+    "evidence": ("EVIDENCE_DETECTOR", ["__background__", "evidence"], 384, 1280, 20),
+}
+
+
+def task_dir(task):
+    return getattr(C, TASKS[task][0])
+
+
+def build_model(task, coco=True):
+    _, classes, mn, mx, nd = TASKS[task]
     m = torchvision.models.detection.fasterrcnn_mobilenet_v3_large_fpn(
-        weights=None, weights_backbone=None, num_classes=91, min_size=640, max_size=960, box_detections_per_img=60)
+        weights=None, weights_backbone=None, num_classes=91, min_size=mn, max_size=mx, box_detections_per_img=nd)
+    num_classes = len(classes)
     if coco:
         m.load_state_dict(torch.load(C.DET_COCO, map_location="cpu", weights_only=True))
     inf = m.roi_heads.box_predictor.cls_score.in_features
@@ -31,16 +49,39 @@ def build_model(num_classes=len(C.DET_CLASSES), coco=True):
     return m
 
 
-def load_pages(split):
-    A = json.loads(C.ANNOTATIONS.read_text(encoding="utf-8"))
+def task_items(annotations, task, split, pad=C.REGION_PAD):
+    """-> [(student, page file, crop xyxy or None, [(xyxy relative to the crop, label 1)])]. Pure: no files read."""
     items = []
-    for b in A["booklets"]:
-        if b["split"] != split:
+    for b in annotations["booklets"]:
+        if b["split"] != split or b["student"] in C.EXCLUDE:
             continue
         for p in b["pages"]:
-            items.append((b["student"], C.DATA / p["file"],
-                          [(r["xyxy"], C.DET_CLASSES.index(r["label"])) for r in p["boxes"]]))
+            if task == "regions":
+                items.append((b["student"], p["file"], None,
+                              [(r["xyxy"], 1) for r in p["boxes"] if r["label"] == "answer_region"]))
+                continue
+            for g in (r for r in p["boxes"] if r["label"] == "answer_region"):
+                ev = [r for r in p["boxes"] if r["label"] == "evidence" and r.get("parent") == g["id"]]
+                if not ev:
+                    continue                                   # unlabelled region: never trained as background
+                cx0, cy0 = max(0, g["xyxy"][0] - pad), max(0, g["xyxy"][1] - pad)
+                cx1, cy1 = min(p["w"], g["xyxy"][2] + pad), min(p["h"], g["xyxy"][3] + pad)
+                rel = [([max(0, e["xyxy"][0] - cx0), max(0, e["xyxy"][1] - cy0),
+                         min(cx1 - cx0, e["xyxy"][2] - cx0), min(cy1 - cy0, e["xyxy"][3] - cy0)], 1) for e in ev]
+                rel = [r for r in rel if r[0][2] - r[0][0] > 2 and r[0][3] - r[0][1] > 2]
+                if rel:
+                    items.append((b["student"], p["file"], (cx0, cy0, cx1, cy1), rel))
     return items
+
+
+def load_items(task, split):
+    A = json.loads(C.ANNOTATIONS.read_text(encoding="utf-8"))
+    return [(s, C.DATA / f, crop, anns) for s, f, crop, anns in task_items(A, task, split)]
+
+
+def open_item(path, crop):
+    img = Image.open(path).convert("RGB")
+    return img.crop(crop) if crop else img
 
 
 def rot90(img, boxes, k):
@@ -60,8 +101,8 @@ class PageSet(torch.utils.data.Dataset):
         return len(self.items)
 
     def __getitem__(self, i):
-        _, path, anns = self.items[i]
-        img = Image.open(path).convert("RGB")
+        _, path, crop, anns = self.items[i]
+        img = open_item(path, crop)
         boxes = [list(map(float, a[0])) for a in anns]
         labels = [a[1] for a in anns]
         if self.train:
@@ -109,15 +150,15 @@ def average_precision(preds, gts, cls, thr=0.5):
 
 
 @torch.no_grad()
-def evaluate(model, items):
+def evaluate(model, items, classes):
     model.eval()
     preds, gts = [], []
-    for _, path, anns in items:
-        img = to_tensor(Image.open(path).convert("RGB"))
+    for _, path, crop, anns in items:
+        img = to_tensor(open_item(path, crop))
         o = model([img])[0]
         preds.append((o["boxes"].numpy(), o["scores"].numpy(), o["labels"].numpy()))
         gts.append((np.array([a[0] for a in anns], float).reshape(-1, 4), np.array([a[1] for a in anns], int)))
-    res = {name: average_precision(preds, gts, k) for k, name in enumerate(C.DET_CLASSES) if k}
+    res = {name: average_precision(preds, gts, k) for k, name in enumerate(classes) if k}
     vals = [v for v in res.values() if not math.isnan(v)]
     res["mAP50"] = float(np.mean(vals)) if vals else 0.0
     return res
@@ -125,23 +166,26 @@ def evaluate(model, items):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--task", required=True, choices=sorted(TASKS))
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--lr", type=float, default=0.01)
-    ap.add_argument("--batch", type=int, default=2)
+    ap.add_argument("--batch", type=int, default=1)
     ap.add_argument("--threads", type=int, default=14)
     ap.add_argument("--max-iters", type=int, default=0, help="smoke test: stop after N iterations")
     ap.add_argument("--resume", action="store_true")
     a = ap.parse_args()
     torch.set_num_threads(a.threads); random.seed(0); torch.manual_seed(0)
-    out = C.ensure_dir(C.REGION_DETECTOR)
-    log = open(C.out_file(C.RUNS / "region_detector.log"), "a", encoding="utf-8")
+    _, classes, mn, mx, _ = TASKS[a.task]
+    out = C.ensure_dir(task_dir(a.task))
+    log = open(C.out_file(C.RUNS / f"{out.name}.log"), "a", encoding="utf-8")
     say = lambda s: (print(s, flush=True), log.write(s + "\n"), log.flush())
 
-    train_items, val_items = load_pages("train"), load_pages("val")
-    say(f"train pages {len(train_items)} | val pages {len(val_items)} (val booklets {sorted(C.VAL_STUDENTS)})")
+    train_items, val_items = load_items(a.task, "train"), load_items(a.task, "val")
+    say(f"[{a.task}] train images {len(train_items)} | val images {len(val_items)} (val booklets "
+        f"{sorted(C.VAL_STUDENTS)}, excluded {sorted(C.EXCLUDE)})")
     dl = torch.utils.data.DataLoader(PageSet(train_items, True), batch_size=a.batch, shuffle=True,
                                      num_workers=0, collate_fn=lambda b: tuple(zip(*b)))
-    model = build_model()
+    model = build_model(a.task)
     params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.SGD(params, lr=a.lr, momentum=0.9, weight_decay=1e-4)
     total = a.epochs * len(dl); warm = min(100, total // 10)
@@ -167,11 +211,12 @@ def main():
                     f"{(time.time() - t0) / len(losses):.2f}s/it")
             if a.max_iters and it >= a.max_iters:
                 say(f"smoke test done: {(time.time() - t0) / len(losses):.2f}s/it"); return
-        m = evaluate(model, val_items)
+        m = evaluate(model, val_items, classes)
         rec = {"epoch": ep, "train_loss": float(np.mean(losses)), **m, "minutes": (time.time() - t0) / 60}
         history.append(rec); say(json.dumps(rec))
-        meta = {"classes": C.DET_CLASSES, "arch": "fasterrcnn_mobilenet_v3_large_fpn", "min_size": 640,
-                "max_size": 960, "render_dpi": C.RENDER_DPI, "val_students": sorted(C.VAL_STUDENTS)}
+        meta = {"task": a.task, "classes": classes, "arch": "fasterrcnn_mobilenet_v3_large_fpn", "min_size": mn,
+                "max_size": mx, "render_dpi": C.RENDER_DPI, "val_students": sorted(C.VAL_STUDENTS),
+                "excluded": sorted(C.EXCLUDE), "examiner_ink_masked": True, "region_pad": C.REGION_PAD}
         if m["mAP50"] > best:
             best = m["mAP50"]
             torch.save({"model": model.state_dict(), "meta": meta, "val": m, "epoch": ep}, out / "best.pt")

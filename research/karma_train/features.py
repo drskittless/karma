@@ -39,7 +39,14 @@ class MiniLM:
                                          providers=["CPUExecutionProvider"])
         self.inputs = [i.name for i in self.sess.get_inputs()]
 
-    def embed(self, texts):
+    def embed(self, texts, batch=32):
+        """Unit-normalised mean-pooled embeddings, `batch` texts at a time (all at once ran out of memory)."""
+        texts = list(texts)
+        if not texts:
+            return np.zeros((0, 384), np.float32)
+        return np.concatenate([self._embed(texts[i:i + batch]) for i in range(0, len(texts), batch)])
+
+    def _embed(self, texts):
         enc = self.tok.encode_batch([t or " " for t in texts])
         ids = np.array([e.ids for e in enc], np.int64); mask = np.array([e.attention_mask for e in enc], np.int64)
         feed = {"input_ids": ids, "attention_mask": mask}
