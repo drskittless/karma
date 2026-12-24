@@ -226,7 +226,7 @@ def test_default_service_is_the_maths_marker_without_loading_a_model():
 
 def run_cli(tmp_path, monkeypatch, *args, service=None):
     monkeypatch.setenv("KARMA_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(harness, "_default_service", lambda: (service or AutoAll(), frozenset({"maths"})))
+    monkeypatch.setattr(harness, "_default_service", lambda *_: (service or AutoAll(), frozenset({"maths"})))
     return harness.main(list(args))
 
 
@@ -271,7 +271,7 @@ def test_cli_calibration_end_to_end_then_final_on_the_test_side(make_package, tm
     service = AutoAll()
     assert run_cli(tmp_path, monkeypatch, "--thresholds", str(th), "--write-thresholds", "--out", str(tmp_path / "o1"),
                    service=service) == 0
-    assert [r.question_id for r in service.seen] == ["Q1"]            # only the calibration script's one markable answer
+    assert {r.question_id for r in service.seen} == {"Q1"}            # only the calibration script's one markable answer
     report = (tmp_path / "o1" / "report.md").read_text(encoding="utf-8")
     assert "| maths-t | maths | calibration | 1 | 1 | 0 | 1 | 1 |" in report and "no region for the answer" in report
     assert json.loads(th.read_text(encoding="utf-8"))["status"] == "calibrated"
@@ -280,7 +280,8 @@ def test_cli_calibration_end_to_end_then_final_on_the_test_side(make_package, tm
     final_service = AutoAll()
     assert run_cli(tmp_path, monkeypatch, "--final", "--thresholds", str(th), "--out", str(tmp_path / "o2"),
                    service=final_service) == 0
-    assert len(final_service.seen) == 1
+    assert len(final_service.seen) == 1             # no limits are compared on the test side
+    assert "| 90% | 1 | 1 | 0 | 0 | 0 |" in report and "| Limit |" not in (tmp_path / "o2" / "report.md").read_text(encoding="utf-8")
     assert "| maths-t | maths | test | 1 | 1 | 0 | 0 | 0 |" in (tmp_path / "o2" / "report.md").read_text(encoding="utf-8")
 
 
@@ -301,3 +302,35 @@ def test_cli_reports_an_unusable_package_and_exits_one(make_package, tmp_path, m
     make_package(rows=["{cal},Q1,,2,9,,1,"])
     assert run_cli(tmp_path, monkeypatch, "--thresholds", str(THRESHOLDS), "--out", str(tmp_path / "o")) == 1
     assert "row 2" in capsys.readouterr().err
+
+
+class Lines:
+    """A reader with made-up lines, `(text, confidence)` by image; counts how often it reads."""
+    name = "made-up"
+
+    def __init__(self, lines):
+        self.lines, self.reads = lines, 0
+
+    def read(self, image):
+        from karma.automark import LineReading
+        self.reads += 1
+        return [LineReading(text, conf, conf, None, False) for text, conf in self.lines[image]]
+
+
+def answer(i, image, mark):
+    item, req = pair(i, F(mark))
+    step = SchemeStep("A1", "Value of x", F(2), "maths_value", ("18",))
+    return item, harness.dataclasses.replace(req, steps=(step,), answer_image=image)
+
+
+def test_limits_mark_again_without_reading_again():
+    """Q1 is right and faint. Q2 is right, then a faint line nobody can check. Q3 is wrong, misread as right at 94%."""
+    lines = Lines({b"1": [("x = 18", 0.93)], b"2": [("x = 18", 0.999), ("???", 0.93)], b"3": [("x = 18", 0.94)]})
+    reader = harness._ReadOnce(lines)
+    pairs = [answer(1, b"1", 2), answer(2, b"2", 2), answer(3, b"3", 0)]
+    got = harness.at_limits(pairs, lambda limit: harness._default_service(reader, limit)[0], "calibration")
+    assert lines.reads == 3 and tuple(got) == harness.LIMITS
+    assert (got[0.92]["same"], got[0.92]["more"]) == (2, 1)            # the misreading costs a wrong full mark
+    assert (got[0.95]["n_auto"], got[0.99]["n_auto"]) == (0, 0)        # Q2's own line is sure; the faint one refers it
+    with pytest.raises(ValueError, match="calibration"):
+        harness.at_limits(pairs, None, "test")

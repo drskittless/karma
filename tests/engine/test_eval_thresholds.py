@@ -168,3 +168,11 @@ def test_shipped_thresholds_file_is_uncalibrated():
     data = load_thresholds(ROOT / "eval" / "thresholds.json")
     assert data["status"] == "uncalibrated" and data["subjects"] == {} and data["tolerance"] == "K5"
     assert "calibration_sets" not in data and "sha256(package/script)" in data["split_rule"] and json.loads(json.dumps(data)) == data
+
+
+def test_exact_marks_show_what_the_tolerance_hides():
+    def item(i, ai, human, eligible=True):
+        return Outcome(f"e{i}", "maths", "maths_value", "test", eligible, 0.99, F(ai) if eligible else None, F(human), F(2))
+    got = summarise([item(1, "2", "2"), item(2, "2", "3/2"), item(3, "2", "0"), item(4, "1", "3/2"), item(5, 0, 2, False)], 0.9)
+    assert got["accuracy"] == 3 / 4 and (got["same"], got["more"], got["less"]) == (1, 2, 1)
+    assert got["mean_difference"] == 0.75 and summarise([], 0.9)["mean_difference"] is None
