@@ -10,7 +10,7 @@ from sqlalchemy import null
 from karma_web import processing, reading
 from karma_web.db import Document, DocumentPage, MachineScore
 from karma_ml.hwr.recognizers import Reading
-from tests.test_autoscore import _maths_booklet
+from tests.test_autoscore import _maths_booklet, _rescore
 from tests.test_web_api import H, client, settings  # noqa: F401
 
 
@@ -250,3 +250,41 @@ def test_a_reread_that_fails_never_leaves_the_old_reading_complete(booklet, monk
     b.process()
     assert b.page(2).maths_incomplete and "x = 9" not in (b.stored(2) or [])
     assert b.q22() and all(needs for _, needs in b.q22().values())
+
+
+# A tall line of the next answer (#59): its box lies over a line of Q22 but belongs to Q21 by its centre.
+def _tall(y, h):
+    return {"text": "tall working", "confidence": 0.999, "box": [0.3, y, 0.3, h]}
+
+
+def test_a_line_under_a_tall_box_of_the_next_answer_is_read(booklet):
+    b = booklet({1: [*Q22, _line("x = 9", 0.50), _line("21. a", 0.60, 0.02)]})
+    stored = [{"latex": ln["text"], "text": ln["text"], "confidence": 0.999, "min_conf": 0.95, "box": ln["box"],
+               "model": "stub-maths"} for ln in [*Q22, _line("21. a", 0.60, 0.02), _tall(0.48, 0.30)]]
+    with b.sessions() as s:                              # "x = 9" was never read
+        s.query(DocumentPage).filter_by(document_id=b.pk, page_no=1).one().maths_lines = stored
+        s.commit()
+    b.maths_pass()
+    _rescore(b.sessions, b.id)
+    assert b.q22()["S1"] == ("none", True)
+    assert "x = 9" in b.stored(1)
+
+
+def test_a_line_always_merged_into_the_next_answer_goes_to_the_teacher(booklet):
+    page2 = [*CONTINUED, _tall(0.14, 0.86)]              # one box with "x = 9", centred in Q21
+    b = booklet({1: _upside_down(Q22), 2: page2})
+    b.process()
+    assert b.stored(2) == ["tall working"]
+    b.turn(1)                                            # now the top of page 2 is known to continue Q22
+    before = len(b.read)
+    b.process()
+    assert b.q22() and all(needs for _, needs in b.q22().values()), b.q22()
+    assert sum("tall working" in texts for texts in b.read[before:]) == processing.MATHS_MAX_READS
+    assert (b.page(2).maths_lines, b.page(2).maths_incomplete) == (None, True)
+
+
+def test_a_line_where_two_answers_meet_is_not_read_again(booklet):
+    b = booklet({1: [*Q22, _line("x = 9", 0.5825), _line("21. a", 0.60, 0.02)]})   # in both areas
+    b.maths_pass()
+    b.maths_pass()
+    assert len(b.read) == 1 and not b.page(1).maths_incomplete

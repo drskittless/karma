@@ -178,7 +178,7 @@ def test_an_incomplete_later_page_blocks_every_check_of_the_answer(client, H, se
             p1, p2 = s.query(DocumentPage).filter_by(document_id=pk).order_by(DocumentPage.page_no).all()[:2]
             p1.lines = [line("22) linear equations", 0.50), line("x = 2", 0.60), line("(B)", 0.70)]
             p1.maths_lines = [line("x = 2", 0.60, model="stub-maths")] if maths_lines else []
-            p2.lines, p2.markers = [line("x = 3", 0.20)], []
+            p2.lines, p2.markers = [line("x = 2", 0.20)], []
             p2.maths_lines, p2.maths_incomplete = [], incomplete
             s.commit()
         return _rescore(sessions, b["id"])
@@ -299,6 +299,27 @@ def test_ppocr_fallback_stays_when_no_maths_read_was_tried(client, H, settings, 
     assert _maths_read(sessions, settings, monkeypatch, pk, None, load=missing)[0] == (None, 0)
     got = _rescore(sessions, b["id"])
     assert got["S1"][:2] == ("award", False) and got["S2"][:2] == ("award", False)
+
+
+@pytest.mark.parametrize("error", [reading.ReadingBusy, reading.ReadingUnavailable])
+def test_ppocr_lines_that_disagree_go_to_the_teacher(client, H, settings, monkeypatch, error):
+    b, sessions, pk = _maths_booklet(client, H, settings, monkeypatch)
+
+    def no_model(_):
+        raise error("no model")
+
+    monkeypatch.setattr(processing, "_maths_model", no_model)
+    with sessions() as s:
+        page = s.query(DocumentPage).filter_by(document_id=pk, page_no=1).one()
+        page.lines = [_line("22) linear equations", 0.50), _line("x = 2", 0.60), _line("x = 9", 0.70)]
+        s.query(DocumentPage).filter_by(document_id=pk).update({"maths_lines": null(), "maths_attempts": 0})
+        s.commit()
+        keys = [(p.page_no, p.revision) for p in s.query(DocumentPage).filter_by(document_id=pk)]
+        processing._maths_pass(s, replace(settings, maths_model="stub-maths"), s.get(Document, pk), keys)
+        page = s.query(DocumentPage).filter_by(document_id=pk, page_no=1).one()
+        assert (page.maths_lines, page.maths_attempts, page.maths_incomplete) == (None, 0, False)   # PP-OCR fallback
+    got = _rescore(sessions, b["id"])
+    assert got["S1"][:2] == ("none", True) and "disagrees" in got["S1"][2]
 
 
 @pytest.mark.parametrize("lost", [("", 0.999), ("x = 2", 0.0)])
