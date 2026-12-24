@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KARMA booklet marking (trial)</title>
+<style>
+:root{--ink:#1a1a1a;--muted:#666;--line:#e3e3e3;--bg:#fafafa;--card:#fff;--blue:#257de0;
+--ok-bg:#eaf3de;--ok:#27500a;--warn-bg:#faeeda;--warn:#633806;--bad-bg:#fcebeb;--bad:#791f1f;--teach-bg:#e6f1fb;--teach:#0c447c;--right-bg:#e1f5ee;--right:#085041}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg)}
+header{padding:16px 28px;border-bottom:1px solid var(--line);background:var(--card);display:flex;align-items:baseline;gap:14px}
+header h1{font-size:18px;font-weight:500;margin:0}
+header span{color:var(--muted);font-size:13px}
+main{max-width:1100px;margin:0 auto;padding:24px 28px 60px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:20px}
+h2{font-size:16px;font-weight:500;margin:0 0 12px}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+input[type=text]{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+button{font:inherit;font-size:14px;padding:7px 14px;border-radius:8px;border:1px solid #c2c2c2;background:#fff;cursor:pointer}
+button:hover{background:#f2f2f2}
+button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+button.primary:hover{background:#1f6cc4}
+button.small{font-size:13px;padding:4px 10px}
+.err{color:var(--bad);font-size:13px;margin-top:8px;min-height:18px}
+.muted{color:var(--muted);font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-weight:500;color:var(--muted);font-size:12px;padding:8px;border-bottom:1px solid var(--line)}
+td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+tr.clickable{cursor:pointer}
+tr.clickable:hover td{background:#f7f9fc}
+.pill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;white-space:nowrap}
+.auto{background:var(--ok-bg);color:var(--ok)}
+.likely_wrong{background:var(--bad-bg);color:var(--bad)}
+.likely_right{background:var(--right-bg);color:var(--right)}
+.teacher{background:var(--warn-bg);color:var(--warn)}
+.checked{background:var(--teach-bg);color:var(--teach)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:4px 0 18px}
+.stat{background:#f1f1f1;border-radius:8px;padding:12px 14px}
+.stat b{display:block;font-size:22px;font-weight:500}
+.stat span{font-size:12px;color:var(--muted)}
+.crop{max-width:100%;border:1px solid var(--line);border-radius:6px;margin-top:6px;background:#fff}
+.actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.actions input{width:64px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;font:inherit;font-size:13px}
+.mark{font-weight:500}
+.back{margin-bottom:14px}
+.note{font-size:12px;color:var(--muted);margin-top:14px}
+</style>
+</head>
+<body>
+<header><h1>Booklet marking</h1><span>Trial models. The teacher stays responsible for every mark.</span></header>
+<main id="app"></main>
+<script>
+const app = document.getElementById('app');
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return e;
+};
+const api = async (url, opts) => {
+  const r = await fetch(url, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+};
+const STATUS = {auto: 'Marked by model', likely_right: 'Likely correct: full marks suggested', likely_wrong: 'Likely wrong: 0 suggested', teacher: 'Sent for verification'};
+let timer = null;
+
+function route() {
+  clearTimeout(timer);
+  const [_, job, booklet] = location.hash.slice(1).split('/');
+  if (job && booklet) showBooklet(job, booklet); else if (job) showJob(job); else showHome();
+}
+window.addEventListener('hashchange', route);
+
+async function showHome() {
+  const err = el('div', {class: 'err', 'aria-live': 'polite'});
+  const form = el('form', {onsubmit: async ev => {
+    ev.preventDefault();
+    err.textContent = '';
+    const fd = new FormData(form);
+    if (!fd.get('scheme') || !fd.get('scheme').size) { err.textContent = 'Add the answer scheme first.'; return; }
+    if (!fd.getAll('booklets').some(f => f.size)) { err.textContent = 'Add at least one student booklet.'; return; }
+    btn.disabled = true; btn.textContent = 'Uploading...';
+    try { const r = await api('/api/jobs', {method: 'POST', body: fd}); location.hash = '#/' + r.job; }
+    catch (e) { err.textContent = e.message; btn.disabled = false; btn.textContent = 'Start marking'; }
+  }});
+  const btn = el('button', {class: 'primary', type: 'submit'}, 'Start marking');
+  form.append(
+    el('h2', {}, 'New marking job'),
+    el('label', {for: 'title'}, 'Paper name'),
+    el('input', {type: 'text', id: 'title', name: 'title', placeholder: 'e.g. Maths Standard 30-2-1, 2024'}),
+    el('div', {class: 'grid'},
+      el('div', {}, el('label', {for: 'paper'}, 'Question paper (PDF, optional)'), el('input', {type: 'file', id: 'paper', name: 'paper', accept: 'application/pdf'})),
+      el('div', {}, el('label', {for: 'scheme'}, 'Answer scheme (JSON)'), el('input', {type: 'file', id: 'scheme', name: 'scheme', accept: '.json,application/json'})),
+      el('div', {}, el('label', {for: 'booklets'}, 'Student answer booklets (PDF, one or more)'), el('input', {type: 'file', id: 'booklets', name: 'booklets', accept: 'application/pdf', multiple: true}))),
+    el('div', {style: 'margin-top:14px'}, btn), err);
+  const list = el('div', {}, el('p', {class: 'muted'}, 'Loading...'));
+  app.replaceChildren(el('div', {class: 'card'}, form), el('div', {class: 'card'}, el('h2', {}, 'Marking jobs'), list));
+  try {
+    const jobs = await api('/api/jobs');
+    list.replaceChildren(jobs.length ? jobTable(jobs) : el('p', {class: 'muted'}, 'No jobs yet.'));
+  } catch (e) { list.replaceChildren(el('p', {class: 'err'}, e.message)); }
+}
+
+function jobTable(jobs) {
+  return el('table', {},
+    el('thead', {}, el('tr', {}, el('th', {}, 'Paper'), el('th', {}, 'Created'), el('th', {}, 'Questions'), el('th', {}, 'Booklets'))),
+    el('tbody', {}, jobs.map(j => el('tr', {class: 'clickable', tabindex: 0,
+        onclick: () => location.hash = '#/' + j.id, onkeydown: e => { if (e.key === 'Enter') location.hash = '#/' + j.id; }},
+      el('td', {}, j.title), el('td', {}, j.created), el('td', {}, j.questions),
+      el('td', {}, `${j.booklets.filter(b => b.state === 'done').length} of ${j.booklets.length} marked`)))));
+}
+
+async function showJob(job) {
+  let j;
+  try { j = await api('/api/job/' + job); } catch (e) { app.replaceChildren(el('p', {class: 'err'}, e.message)); return; }
+  const rows = j.booklets.map(b => {
+    const t = b.totals;
+    const done = b.state === 'done';
+    const open = () => { if (done) location.hash = `#/${job}/${b.id}`; };
+    return el('tr', {class: done ? 'clickable' : '', tabindex: done ? 0 : null, onclick: open,
+                     onkeydown: e => { if (e.key === 'Enter') open(); }},
+      el('td', {}, b.name),
+      el('td', {}, done ? `${t.marks} / ${t.max_marks}` : '-'),
+      el('td', {}, done ? t.auto : '-'),
+      el('td', {}, done ? t.likely_right + t.likely_wrong + t.teacher : '-'),
+      el('td', {}, done ? (t.pending ? el('span', {class: 'pill teacher'}, `${t.pending} to check`) : el('span', {class: 'pill auto'}, 'Complete'))
+        : b.state === 'failed' ? el('span', {class: 'err'}, 'Failed: ' + b.message)
+        : el('span', {class: 'muted'}, b.message || b.state)));
+  });
+  app.replaceChildren(
+    el('button', {class: 'back small', onclick: () => location.hash = ''}, '< All jobs'),
+    el('div', {class: 'card'},
+      el('h2', {}, j.title),
+      el('p', {class: 'muted'}, `${j.questions} questions, ${j.max_marks} marks. Created ${j.created}. `,
+        j.paper ? el('a', {href: '/api/paper/' + job, target: '_blank', rel: 'noopener'}, 'Open question paper') : null),
+      el('table', {},
+        el('thead', {}, el('tr', {}, el('th', {}, 'Student booklet'), el('th', {}, 'Marks so far'),
+          el('th', {}, 'Marked by model'), el('th', {}, 'For the teacher'), el('th', {}, 'Status'))),
+        el('tbody', {}, rows))));
+  if (j.booklets.some(b => b.state === 'waiting' || b.state === 'running')) timer = setTimeout(route, 2000);
+}
+
+async function showBooklet(job, booklet) {
+  let j, r;
+  try { [j, r] = await Promise.all([api('/api/job/' + job), api(`/api/result/${job}/${booklet}`)]); }
+  catch (e) { app.replaceChildren(el('p', {class: 'err'}, e.message)); return; }
+  const b = j.booklets.find(x => x.id === booklet) || {name: 'Booklet'};
+  const live = el('div', {class: 'err', 'aria-live': 'polite', 'aria-atomic': 'true'});
+  const decide = async (question, marks) => {
+    live.textContent = '';
+    try { r = await api(`/api/decide/${job}/${booklet}`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                                          body: JSON.stringify({question, marks})}); render(); }
+    catch (e) { live.textContent = `Question ${question}: ${e.message}`; }
+  };
+  const statsBox = el('div', {class: 'stats'});
+  const tbody = el('tbody');
+  const open = new Set();
+  function render() {
+    const t = r.totals;
+    statsBox.replaceChildren(
+      el('div', {class: 'stat'}, el('b', {}, `${t.marks} / ${t.max_marks}`), el('span', {}, t.pending ? 'marks so far' : 'final marks')),
+      el('div', {class: 'stat'}, el('b', {}, t.auto), el('span', {}, 'marked by model')),
+      el('div', {class: 'stat'}, el('b', {}, t.likely_right + t.likely_wrong), el('span', {}, 'suggested, one click to confirm')),
+      el('div', {class: 'stat'}, el('b', {}, t.teacher), el('span', {}, 'sent for verification')),
+      el('div', {class: 'stat'}, el('b', {}, t.pending), el('span', {}, 'still waiting for the teacher')));
+    tbody.replaceChildren(...r.questions.flatMap(q => {
+      const checked = q.teacher != null;
+      const shown = checked ? q.teacher : q.status === 'auto' ? q.marks : null;
+      const input = el('input', {type: 'number', min: 0, max: q.max_marks, step: 0.5, 'aria-label': `Marks for question ${q.question}`,
+                                 value: q.teacher ?? q.suggested ?? ''});
+      const actions = el('div', {class: 'actions'});
+      if ((q.status === 'likely_wrong' || q.status === 'likely_right') && !checked)
+        actions.append(el('button', {class: 'small primary', onclick: e => { e.stopPropagation(); decide(q.question, q.suggested); }},
+                          q.status === 'likely_wrong' ? 'Confirm 0' : `Confirm ${q.suggested}`));
+      actions.append(input, el('button', {class: 'small', onclick: e => { e.stopPropagation(); decide(q.question, input.value === '' ? null : input.value); }},
+                               checked ? 'Change' : q.status === 'auto' ? 'Override' : 'Save'));
+      if (checked) actions.append(el('button', {class: 'small', onclick: e => { e.stopPropagation(); decide(q.question, null); }}, 'Undo'));
+      input.addEventListener('click', e => e.stopPropagation());
+      const pill = checked ? el('span', {class: 'pill checked'}, 'Checked by teacher')
+                           : el('span', {class: 'pill ' + q.status}, STATUS[q.status]);
+      const toggle = () => { open.has(q.question) ? open.delete(q.question) : open.add(q.question); render(); };
+      const row = el('tr', {class: 'clickable', tabindex: 0, onclick: toggle, onkeydown: e => { if (e.key === 'Enter') toggle(); }},
+        el('td', {class: 'mark'}, 'Q ' + q.question),
+        el('td', {}, shown != null ? el('span', {class: 'mark'}, `${shown} / ${q.max_marks}`)
+                     : el('span', {class: 'muted'}, q.suggested != null ? `${q.suggested} suggested / ${q.max_marks}` : `- / ${q.max_marks}`)),
+        el('td', {}, pill, (q.status === 'likely_wrong' || q.status === 'likely_right') && !checked ? el('div', {class: 'muted', style: 'margin-top:4px'}, 'Sent for verification') : null),
+        el('td', {class: 'muted'}, q.reason, q.pages.length ? ` (page ${q.pages.join(', ')})` : ''),
+        el('td', {}, actions));
+      if (!open.has(q.question)) return [row];
+      return [row, el('tr', {}, el('td', {colspan: 5}, q.image
+        ? el('img', {class: 'crop', src: `/api/image/${job}/${booklet}/${q.image}`, alt: `Answer to question ${q.question}`})
+        : el('span', {class: 'muted'}, 'No answer image: no region with this question number was found.')))];
+    }));
+  }
+  render();
+  const um = r.unmatched.length ? el('div', {class: 'card'},
+    el('h2', {}, `Answers not matched to a question (${r.unmatched.length})`),
+    el('p', {class: 'muted'}, 'No question number could be read at the start of these. Check them against the questions sent for verification.'),
+    ...r.unmatched.map(u => el('div', {style: 'margin:10px 0'}, el('div', {class: 'muted'}, `Page ${u.page}: "${u.text}"`),
+      el('img', {class: 'crop', src: `/api/image/${job}/${booklet}/${u.image}`, alt: `Unmatched answer on page ${u.page}`})))) : null;
+  app.replaceChildren(
+    el('button', {class: 'back small', onclick: () => location.hash = '#/' + job}, '< ' + j.title),
+    el('div', {class: 'card'},
+      el('h2', {}, b.name),
+      statsBox, live,
+      el('table', {},
+        el('thead', {}, el('tr', {}, el('th', {}, 'Question'), el('th', {}, 'Marks'), el('th', {}, 'Status'),
+          el('th', {}, 'Why'), el('th', {}, 'Teacher'))),
+        tbody),
+      el('p', {class: 'note'}, 'Click a question to see the student\'s answer. "Marked by model" means one clear, correct option or every maths step checked; anything else is never given 0 by the model.')),
+    um);
+}
+route();
+</script>
+</body>
+</html>
