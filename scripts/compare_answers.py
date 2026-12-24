@@ -49,7 +49,7 @@ def compare(folder: Path, make_service, out=print, prepare=bytes) -> Counter:
         kind = "teacher" if result.route == "teacher" else "right" if result.marks == expected else "wrong"
         counts[kind] += 1
         shown = "-" if kind == "teacher" else result.marks
-        out(f"{kind:8} {entry['image']:20} teacher {expected}/{request.max_marks}  KARMA {shown}  {result.reason}")
+        out(f"{kind:8} {entry['image']:20} teacher {expected}/{request.max_marks}  Rubrica {shown}  {result.reason}")
     out(f"\n{sum(counts.values())} answers: " + ", ".join(f"{counts[k]} {text}" for k, text in HEADINGS.items()))
     return counts
 

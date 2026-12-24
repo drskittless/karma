@@ -1,6 +1,6 @@
 # Architecture
 
-KARMA is a modular monolith: a pure rules library, a FastAPI shell around it, local reading models and a React SPA. The API and document worker share SQLite, which admits one writer at a time. Models run on CPU.
+Rubrica is a modular monolith: a pure rules library, a FastAPI shell around it, local reading models and a React SPA. The API and document worker share SQLite, which admits one writer at a time. Models run on CPU.
 
 ## Layers
 

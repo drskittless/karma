@@ -138,7 +138,7 @@ export default function EvaluationPanel({ ws, question, canMark, canAdjudicate, 
         {r.excluded_options.length > 0 && <p className="text-xs text-slate-500">Not marked: option {r.excluded_options.join(", ")} ({ws.adjudicated[q.id] ? "teacher's ruling" : "choice rule"})</p>}
       </div>
 
-      {q.options.length > 1 && <Notice>OR question — attempted: {attempted.length ? attempted.join(", ") : "none yet"}. If more than one option is attempted, rule which option is marked (with the instruction applied); KARMA never picks the higher score.</Notice>}
+      {q.options.length > 1 && <Notice>OR question — attempted: {attempted.length ? attempted.join(", ") : "none yet"}. If more than one option is attempted, rule which option is marked (with the instruction applied); Rubrica never picks the higher score.</Notice>}
 
       {!hasRegion && canMark && <Notice tone="warn">Draw the answer region for {q.id}{q.options.length > 1 ? ` (option ${option.id})` : ""} on the page first: every decision must point to the evidence.</Notice>}
 

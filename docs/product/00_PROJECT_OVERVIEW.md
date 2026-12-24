@@ -1,10 +1,10 @@
-# KARMA: project overview
+# Rubrica: project overview
 
 *Last updated 2026-12-21. Product source-of-truth document in this repository; team collaboration rules live under `docs/team/`.*
 
-## 1. What KARMA is
+## 1. What Rubrica is
 
-KARMA is a **proof-of-concept prototype for automated marking of CBSE board-exam answer books**.
+Rubrica is a **proof-of-concept prototype for automated marking of CBSE board-exam answer books**.
 
 **Core capability.** It takes a question, the official marking scheme and a student's handwritten answer, and returns **the marks that answer earns**, with a confidence level and a reason. Wrapped around that is a booklet workflow: scan, reconcile pages, mark, finalise, publish.
 
@@ -18,7 +18,7 @@ KARMA is a **proof-of-concept prototype for automated marking of CBSE board-exam
   - CBSE moved **Class 12 to On-Screen Marking (OSM)**. The vendor quoted ₹25.74 per booklet, and 98.66 lakh books were scanned. Teachers still mark every answer on screen.
   - **Class 10 is still marked on paper.**
   - The OSM rollout brought complaints: about 68k sheets rescanned, 13.5k marked manually, a pass-rate drop, and a procurement review.
-- **KARMA's pitch:** take marking labour itself out of the loop, which OSM does not do. Run on cheap local compute, and send only uncertain answers to teachers.
+- **Rubrica's pitch:** take marking labour itself out of the loop, which OSM does not do. Run on cheap local compute, and send only uncertain answers to teachers.
 
 Full sourced research: [research/02_CBSE_EVALUATION_MARKET.md](research/02_CBSE_EVALUATION_MARKET.md).
 
@@ -28,16 +28,16 @@ Full sourced research: [research/02_CBSE_EVALUATION_MARKET.md](research/02_CBSE_
 |---|---|---|
 | Manual (paper) | **~₹116** (upper bound) | CBSE 2024-25 actuals: examiner + paper-setter pay ₹263.76 cr + TA/DA + transport, divided by about 2.38 cr books |
 | OSM (scan + teachers on screen) | **~₹126** | ₹25.74 vendor price plus human marking, which does not go away |
-| **KARMA** | **₹25.74 + compute + (1 − coverage) × ₹111** | Compute on local CPU, estimated at ₹2–10 per booklet. *Coverage* = share of marks the AI sets on its own |
+| **Rubrica** | **₹25.74 + compute + (1 − coverage) × ₹111** | Compute on local CPU, estimated at ₹2–10 per booklet. *Coverage* = share of marks the AI sets on its own |
 
-*ESTIMATE, not measured.* KARMA beats manual cost once the AI auto-marks more than about **23%** of marks, and beats OSM above about **14%**. At 50% coverage it is about ₹86 per book. At 70% it is about ₹64.
+*ESTIMATE, not measured.* Rubrica beats manual cost once the AI auto-marks more than about **23%** of marks, and beats OSM above about **14%**. At 50% coverage it is about ₹86 per book. At 70% it is about ₹64.
 
-So the **number that sells KARMA is coverage at the required accuracy**. Section 4 sets that accuracy bar.
+So the **number that sells Rubrica is coverage at the required accuracy**. Section 4 sets that accuracy bar.
 
 ## 4. Success criteria for the PoC (all four required)
 
 1. **Accuracy against teachers.** On items the AI auto-marks, its mark is within **±10% of the question's max marks, rounded up to the nearest 0.5**, on **≥95%** of items. This means ±0.5 for 1–5 mark questions. Measured against independent teacher marking.
-2. **Teacher time saved.** Measured minutes per booklet: manual versus KARMA, where teachers mark only the referred items.
+2. **Teacher time saved.** Measured minutes per booklet: manual versus Rubrica, where teachers mark only the referred items.
 3. **Cost per booklet.** Measured compute time on the target hardware, plus teacher time, converted using the formula in section 3.
 4. **Working demo.** Two separate demos (see [01_WORKFLOW.md](01_WORKFLOW.md)):
    - **Demo A:** a full maths booklet for one CBSE set.
@@ -61,7 +61,7 @@ So the **number that sells KARMA is coverage at the required accuracy**. Section
 
 The UK regulator Ofqual said in Jan 2026 that AI as the *sole* determinant of a mark does not comply with its rules. It saw more promise in quality assurance. CBSE may take a similar view.
 
-KARMA's design keeps a teacher in the loop for every uncertain item, and the whole booklet still gets teacher sign-off. The demo should present auto-marked items as **"AI-marked, teacher-signed"**, with sample audits. This is a pitch and compliance question for later, not a PoC blocker.
+Rubrica's design keeps a teacher in the loop for every uncertain item, and the whole booklet still gets teacher sign-off. The demo should present auto-marked items as **"AI-marked, teacher-signed"**, with sample audits. This is a pitch and compliance question for later, not a PoC blocker.
 
 ## 7. Document map
 

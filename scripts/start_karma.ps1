@@ -1,4 +1,4 @@
-# Start KARMA locally on Windows (see docs/DEVELOPMENT.md).
+# Start Rubrica locally on Windows (see docs/DEVELOPMENT.md).
 #   powershell -ExecutionPolicy Bypass -File scripts\start_karma.ps1          # built site + API on :8000
 #   powershell -ExecutionPolicy Bypass -File scripts\start_karma.ps1 -Dev     # API :8000 + Vite dev server :5173
 #   powershell -ExecutionPolicy Bypass -File scripts\start_karma.ps1 -Api     # migrate, then API only (reload), foreground
@@ -24,6 +24,6 @@ if ($Api) {
     if (-not (Test-Path "$root\frontend\dist\index.html")) {
         Push-Location "$root\frontend"; npm run build; Pop-Location
     }
-    Write-Host "KARMA running at http://127.0.0.1:8000  (Ctrl+C to stop)"
+    Write-Host "Rubrica running at http://127.0.0.1:8000  (Ctrl+C to stop)"
     & $Python -m uvicorn karma_web.main:app --host 127.0.0.1 --port 8000
 }

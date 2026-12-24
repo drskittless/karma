@@ -1,10 +1,10 @@
-# KARMA Phase 2 status
+# Rubrica Phase 2 status
 
 **Writer:** integrator only. Update after setup checks and merges.
 
 ## Now (2026-12-22)
 - **Phase:** team setup complete. Phase 2 lanes may start.
-- **Repo:** public at https://github.com/drskittless/karma.
+- **Repo:** public at https://github.com/drskittless/rubrica.
 - **`main` is protected by two rulesets:**
   - **Checks and history (no bypass):** required checks `backend`, `frontend` and `context` (branch must be up to date), linear history, no force-push, no deletion.
   - **Review:** PR required, 1 approval, CODEOWNERS review, squash merge only. The repo admin (integrator) may bypass review only, so integrator PRs still need green CI.
@@ -20,7 +20,7 @@
 - **Blockers:** none.
 
 ## Promised by the integrator
-Formats are in `docs/team/PHASE2_SPLIT.md` section 3. They replace the ones agreed earlier on [#4](https://github.com/drskittless/karma/issues/4).
+Formats are in `docs/team/PHASE2_SPLIT.md` section 3. They replace the ones agreed earlier on [#4](https://github.com/drskittless/rubrica/issues/4).
 
 | Promise | For | State |
 |---|---|---|
