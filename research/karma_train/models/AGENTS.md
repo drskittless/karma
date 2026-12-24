@@ -27,4 +27,5 @@ Agent: see `.claude/agents/` for canonical roles.
 - `uv run --frozen python scripts/check_forbidden_files.py` and `research/tests/test_model_files.py`
 
 ## Last verified
-- 2026-12-24; folder and rule added, no model files yet.
+- 2026-12-24; the three trial models added (validation booklets MAT-04 and ENG-02, MAT-03 excluded; contents checked:
+  settings, booklet IDs and numbers only, no student text or paths).
