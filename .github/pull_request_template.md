@@ -14,7 +14,7 @@ Closes #
 - [ ] Golden snapshots updated in this PR if routes, OpenAPI or permissions changed
 - [ ] `AGENTS.md` updated for every folder whose files, API or rules changed
 - [ ] Devlog entry written; decision file added if a decision was made
-- [ ] No data, secrets, model weights, PDFs or non-synthetic images committed
+- [ ] No data, secrets, model weights (except the three allowed models, K27), PDFs or non-synthetic images committed
 
 ## Ownership
 

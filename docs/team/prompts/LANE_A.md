@@ -32,7 +32,7 @@ Rules that apply throughout:
 - **Plan first.** For each issue, present a plan of at most 10 bullets and wait for Rajat to approve it (ExitPlanMode) before editing.
 - One branch per issue from fresh `origin/main`: `rajatgupta8845/<issue#>-<slug>`. Rebase daily. Keep PRs to about 400 lines or fewer. Close the issue from the PR.
 - Before every push, `scripts/check.ps1` must be green. Also run `KARMA_RUN_MODELS=1` model tests when you change model code, and paste the results into the PR.
-- **Never commit data:** no CBSE PDFs, scans, handwriting, ground-truth marks, model weights or `.db` files. The repo is public. Data lives in `KARMA_DATA` (`KARMA_DATA_DIR`).
+- **Never commit data:** no CBSE PDFs, scans, handwriting, ground-truth marks, model weights (except the three listed in `research/karma_train/models/AGENTS.md`) or `.db` files. The repo is public. Data lives in `KARMA_DATA` (`KARMA_DATA_DIR`).
 - **Student text is untrusted.** It must never be able to instruct the LLM. Wrap it as data, and verify every quoted evidence span against the OCR text.
 - **Ambiguity never scores 0.** If the answer is unreadable or the scheme is unsupported, return `marks=None, route="teacher"`.
 - No co-author trailers in commits.

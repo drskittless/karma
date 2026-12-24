@@ -1,6 +1,6 @@
 # KARMA
 
-KARMA is a local CPU proof of concept for automated marking of CBSE answer books. The system marks only where measured confidence clears the target; teachers mark referred work and sign off, and an admin publishes. Student data and model weights stay outside this public repository.
+KARMA is a local CPU proof of concept for automated marking of CBSE answer books. The system marks only where measured confidence clears the target; teachers mark referred work and sign off, and an admin publishes. Student data and model weights stay outside this public repository, except the three listed in `research/karma_train/models/AGENTS.md`.
 
 ## Start here
 
@@ -34,4 +34,4 @@ The script runs backend and research pytest, a scratch-database migration round 
 
 ## Safety
 
-Never commit scans, student handwriting, ground truth, PDFs, databases, model weights, credentials or local environment files. See `docs/team/ONBOARDING.md` for private data setup.
+Never commit scans, student handwriting, ground truth, PDFs, databases, model weights (except the three listed in `research/karma_train/models/AGENTS.md`), credentials or local environment files. See `docs/team/ONBOARDING.md` for private data setup.

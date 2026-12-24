@@ -32,7 +32,7 @@
 9. **Areas that clash easily.** Tell the lead before you change them:
    - Alembic migrations (`karma_web/migrations/versions/`), route/OpenAPI changes and `tests/golden/` are led by **Lane B**. Two branches that each add a migration will clash.
    - `eval/` and the model manifests are led by **Lane A**.
-10. **Never commit data or secrets.** No PDFs, scans, student handwriting, ground-truth marks, `.db` files, model weights, `.env`, or tokens. CI blocks them, but don't rely on it. The repo is public.
+10. **Never commit data or secrets.** No PDFs, scans, student handwriting, ground-truth marks, `.db` files, model weights (except the three listed in `research/karma_train/models/AGENTS.md`), `.env`, or tokens. CI blocks them, but don't rely on it. The repo is public.
 
 ## 2. Daily loop for a developer (and their agent)
 
@@ -64,7 +64,7 @@
 - [ ] Model tests run locally if model code changed (result pasted), or marked N/A.
 - [ ] Tests added or updated for new behaviour; the contract tests pass.
 - [ ] AGENTS.md updated for every folder whose files, API or rules changed.
-- [ ] No data, secrets, weights, PDFs or images (outside synthetic fixtures).
+- [ ] No data, secrets, weights (except the three allowed models, K27), PDFs or images (outside synthetic fixtures).
 - [ ] Devlog entry written. Decision file added if a decision was made.
 
 ## 5. Merge checklist (whoever reviews)
