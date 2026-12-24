@@ -107,8 +107,14 @@ def outcome_from_result(item_id: str, subject: str, kind: str, split: str, resul
 
 def summarise(outcomes: list[Outcome], threshold: float | None) -> dict:
     """Coverage, mark coverage and accuracy (within K5, on auto items) at one threshold."""
-    auto = [o for o in outcomes if o.is_auto(threshold)]
+    return summarise_auto(outcomes, [o for o in outcomes if o.is_auto(threshold)])
+
+
+def summarise_auto(outcomes: list[Outcome], auto: list[Outcome]) -> dict:
+    """The summary when the automatically marked items are already chosen. `same`, `more` and `less` compare the exact
+    marks with the teacher's, so they also show the differences that the K5 tolerance accepts."""
     correct = sum(o.is_correct() for o in auto)
+    gaps = [o.ai_marks - o.human_marks for o in auto]
     total_max = sum((o.max_marks for o in outcomes), Fraction(0))
     auto_max = sum((o.max_marks for o in auto), Fraction(0))
     n, n_auto = len(outcomes), len(auto)
@@ -119,4 +125,6 @@ def summarise(outcomes: list[Outcome], threshold: float | None) -> dict:
         "accuracy": correct / n_auto if n_auto else None,
         "wilson_lower": wilson_lower(correct, n_auto),
         "refer_rate": (n - n_auto) / n if n else 0.0,
+        "same": sum(g == 0 for g in gaps), "more": sum(g > 0 for g in gaps), "less": sum(g < 0 for g in gaps),
+        "mean_difference": float(sum(map(abs, gaps), Fraction(0)) / n_auto) if n_auto else None,
     }

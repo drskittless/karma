@@ -9,7 +9,7 @@ Agent: see `.claude/agents/` for canonical roles.
 
 ## Public API
 - `tolerance`: `tolerance(max_marks)`, `within(ai, human, max_marks)`. Marks are `Fraction`; floats raise `TypeError`.
-- `metrics`: `wilson_lower`, `cer`, `cer_distance`, `Outcome`, `outcome_from_result`, `summarise`.
+- `metrics`: `wilson_lower`, `cer`, `cer_distance`, `Outcome`, `outcome_from_result`, `summarise`, `summarise_auto`. A summary also counts auto marks that are the `same` as, `more` than and `less` than the teacher's (exact, no tolerance) and their `mean_difference`.
 - `thresholds`: `script_split(package, script)`, `select_threshold`, `select_thresholds`, `load_thresholds`, `write_thresholds`.
 - `groundtruth`: `GtItem` (keyed by package, script, question_id, part), `GtPackage`, `Region`, `load_marks_csv(path, package, split=None)`, `counts`, `human_agreement(marks, second)`, `load_scheme`, `load_scheme_doc`, `load_package`, `load_regions`, `load_transcript(s)`, `discover(root, mode)`, `check_code`, `GroundTruthError`. Format: K26 data packages, `docs/team/PHASE2_SPLIT.md` section 3.
 - `harness`: `run(pairs, service, split)` (any `MarkingService`), `evaluate`, `summarise_at`, `gather_package`, `gather`, `eval_scheme`, `crop_answer`, `measure_cer`, `main(argv)`: `python -m eval.harness [--final] [--write-thresholds] [--out DIR]`.
@@ -17,8 +17,9 @@ Agent: see `.claude/agents/` for canonical roles.
   - The scheme loads as a draft; `eval_scheme` activates the in-memory copy as `groundtruth-eval` with the app's own problems list (`schemes_io.incomplete`) so `from_scheme` accepts it. Nothing is written back; a scheme that cannot be activated is a `GroundTruthError`. `set_id` is the scheme's own.
   - Counted, never scored 0: an empty `mark` (skipped), a blank answer (mark 0, notes start `blank`: counted and not evaluated, since it has no region and so no image), a mark with no region, a theory item while no theory marker is wired (`THEORY_SKIP`, A-4c), and any `ValueError`/`SchemeError`/`KeyError` from the adapter, the PDF or the crop (skipped with the reason).
   - Default service: `QuestionMarker(MathsMarker(TexTellerReader, threshold 0), ChoiceMarker(None, threshold 0))`; maths only. There is no text reader in `karma_ml.factory`, so choice answers are referred.
+  - `at_limits(pairs, service_at, split)` summarises the marker at each of `LIMITS` (calibration only). It marks again at every limit, since the marker's other checks use the limit too; `_ReadOnce` keeps the readings so each image is read once.
   - CER: `measure_cer(transcripts, read_text)` uses `metrics.cer_distance`, which excludes `[?]` spans; the CLI reports it skipped (no handwriting text reader wired, A-4c). Transcripts are read for calibration scripts only.
-- `report`: `MetricRow`, `PackageRow`, `build_report`, `package_markdown`, `to_markdown` (aggregates and per-package counts of auto, teacher, skipped, blank and agreement; statuses measured, failed, skipped; an empty split is stated plainly).
+- `report`: `MetricRow`, `PackageRow`, `build_report`, `package_markdown`, `limits_markdown`, `to_markdown` (aggregates and per-package counts of auto, teacher, skipped, blank and agreement; statuses measured, failed, skipped; an empty split is stated plainly).
 - `thresholds.json`: the calibrated confidence threshold per subject and step kind.
   - `status: "uncalibrated"` (or a null/missing threshold) means never auto-mark. Consumers must treat it that way.
 
@@ -41,4 +42,4 @@ Agent: see `.claude/agents/` for canonical roles.
 - `uv run --frozen python -m pytest -q tests/engine -k eval`
 
 ## Last verified
-- 2026-12-23; owners and public API checked against code.
+- 2026-12-24; owners and public API checked against code.

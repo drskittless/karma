@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import io
 import json
 import subprocess
@@ -29,7 +30,7 @@ from karma.marking.scheme import Scheme, SchemeError
 from . import report
 from .groundtruth import (GroundTruthError, GtItem, GtPackage, Region, counts, discover, human_agreement,
                           load_marks_csv, load_regions, load_scheme_doc, load_transcripts)
-from .metrics import Outcome, cer_distance, outcome_from_result, wilson_lower
+from .metrics import Outcome, cer_distance, outcome_from_result, summarise, summarise_auto
 from .thresholds import load_thresholds, select_thresholds, write_thresholds
 
 RENDER_DPI = 150                       # the app's default viewer resolution (karma_web.config.Settings.render_dpi)
@@ -38,6 +39,7 @@ CER_SKIP = "no handwriting text reader is wired in karma_ml.factory yet (A-4c)"
 REPO = Path(__file__).resolve().parents[1]
 THRESHOLDS_PATH = Path(__file__).resolve().parent / "thresholds.json"
 Pair = tuple[GtItem, MarkRequest]
+LIMITS = (0.90, 0.92, 0.95, 0.97, 0.99)      # confidence limits to compare (#60)
 
 
 @dataclass
@@ -92,14 +94,7 @@ def _threshold_for(thresholds: dict, o: Outcome) -> float | None:
 
 def summarise_at(outcomes: list[Outcome], thresholds: dict) -> dict:
     """`metrics.summarise` with a per-subject, per-kind threshold ({subject: {"threshold", "kinds"}})."""
-    auto = [o for o in outcomes if o.is_auto(_threshold_for(thresholds, o))]
-    correct = sum(o.is_correct() for o in auto)
-    total = sum((o.max_marks for o in outcomes), Fraction(0))
-    n, n_auto = len(outcomes), len(auto)
-    return {"n": n, "n_auto": n_auto, "coverage": n_auto / n if n else 0.0,
-            "mark_coverage": float(sum((o.max_marks for o in auto), Fraction(0)) / total) if total else 0.0,
-            "accuracy": correct / n_auto if n_auto else None, "wilson_lower": wilson_lower(correct, n_auto),
-            "refer_rate": (n - n_auto) / n if n else 0.0}
+    return summarise_auto(outcomes, [o for o in outcomes if o.is_auto(_threshold_for(thresholds, o))])
 
 
 def _git_commit() -> str | None:
@@ -279,14 +274,39 @@ def measure_cer(transcripts: dict[tuple[str, str], str], read_text: Callable[[st
     return distance / length if length else None
 
 
-def _default_service() -> tuple[MarkingService, frozenset[str]]:
+class _ReadOnce:
+    """Keeps what the reader read in each image, so marking again at another limit does not read it again."""
+
+    def __init__(self, reader) -> None:
+        self.reader, self.name, self._seen = reader, reader.name, {}
+
+    def read(self, image: bytes):
+        key = hashlib.sha256(image).digest()
+        if key not in self._seen:
+            self._seen[key] = tuple(self.reader.read(image))
+        return self._seen[key]
+
+
+def _default_reader() -> _ReadOnce:
+    from karma_ml.factory import TexTellerReader               # lazy, like the markers below
+    return _ReadOnce(TexTellerReader())
+
+
+def _default_service(reader=None, threshold: float = 0.0) -> tuple[MarkingService, frozenset[str]]:
     """The maths marker (threshold 0, so eligibility is independent of the fitted threshold) and the subjects it covers.
     There is no text reader in karma_ml.factory yet, so the choice marker refers what it cannot read."""
     from karma.automark import ChoiceMarker, MathsMarker      # lazy: heavy imports only on the real run path
     from karma.automark.service import QuestionMarker
-    from karma_ml.factory import TexTellerReader
-    return QuestionMarker(MathsMarker(reader=TexTellerReader(), threshold=0.0),
+    return QuestionMarker(MathsMarker(reader=reader or _default_reader(), threshold=threshold),
                           ChoiceMarker(None, threshold=0.0)), frozenset({"maths"})
+
+
+def at_limits(pairs: list[Pair], service_at: Callable[[float], MarkingService], split: str) -> dict[float, dict]:
+    """The summary at each of `LIMITS`. Every answer is marked again with the marker set to that limit, because the
+    marker also uses its limit to doubt other lines: filtering one run by confidence would give different counts."""
+    if split != "calibration":
+        raise ValueError("a limit is chosen on calibration scripts only")
+    return {limit: summarise(run(pairs, service_at(limit), split).outcomes, limit) for limit in LIMITS}
 
 
 def _pool(pairs: list[tuple[int, int] | None]) -> tuple[int, int] | None:
@@ -294,10 +314,9 @@ def _pool(pairs: list[tuple[int, int] | None]) -> tuple[int, int] | None:
     return (sum(a for a, _ in got), sum(n for _, n in got)) if got else None
 
 
-def _write(out: Path, rows: list[report.MetricRow], packages: list[report.PackageRow],
-           evaluation: Evaluation | None) -> None:
+def _write(out: Path, text: str, evaluation: Evaluation | None) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    (out / "report.md").write_text(report.to_markdown(rows, packages), encoding="utf-8")
+    (out / "report.md").write_text(text, encoding="utf-8")
     if evaluation:
         with open(out / "items.jsonl", "w", encoding="utf-8", newline="\n") as handle:
             for r in evaluation.runs:
@@ -350,16 +369,19 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     split = "test" if args.final else "calibration"
     packages, notes = discover(data / "groundtruth", "final" if args.final else "calibration")
-    reason, evaluation, kw, gathered = "; ".join([report.NOT_READY, *notes]), None, {}, []
+    reason, evaluation, kw, gathered, limits = "; ".join([report.NOT_READY, *notes]), None, {}, [], {}
     if packages:
         try:
-            service, supported = _default_service()
+            reader = _default_reader()
+            service, supported = _default_service(reader)
             gathered = gather(packages, split, supported)
             pairs = [p for g in gathered for p in g.pairs]
             kw = {"n_blank": sum(g.blank for g in gathered), "n_skipped": sum(sum(g.skipped.values()) for g in gathered),
                   "agreement": _pool([g.agreement for g in gathered])}
             if pairs:
                 evaluation = evaluate({split: pairs}, service, final=args.final, base_thresholds=base)
+                if not args.final:                        # comparing limits on the test side would be tuning on it
+                    limits = at_limits(pairs, lambda limit: _default_service(reader, limit)[0], split)
             else:
                 reason = _empty_reason(split, gathered) or \
                     f"no {split} item could be marked: every item was skipped (see the package table)"
@@ -372,13 +394,14 @@ def main(argv: list[str] | None = None) -> int:
                   cpu_rupees_per_hour=args.cpu_rupees_per_hour, questions_per_booklet=args.questions_per_booklet)
     rows = report.build_report(evaluation.summary if evaluation else None, reason=reason, cer_reason=CER_SKIP, **kw)
     package_table = package_rows(gathered, evaluation)
-    _write(out, rows, package_table, evaluation)
+    text = report.to_markdown(rows, package_table, limits)
+    _write(out, text, evaluation)
     if args.write_thresholds:
         if evaluation and evaluation.thresholds:
             write_thresholds(args.thresholds, evaluation.thresholds)
         else:
             print("note: no evaluation ran, so thresholds.json was not written", file=sys.stderr)
-    print(report.to_markdown(rows, package_table))
+    print(text)
     print(f"report folder: {out}")
     return 0
 

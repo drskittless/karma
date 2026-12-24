@@ -6,6 +6,8 @@ from dataclasses import dataclass
 NOT_READY = "GT-1/GT-2 not ready"          # no ground-truth packages found
 ACCURACY_TARGET = 0.95                    # docs/product/00_PROJECT_OVERVIEW.md section 4 accuracy bar (K5)
 VENDOR_RUPEES, TEACHER_RUPEES = 25.74, 111.0   # docs/product/00_PROJECT_OVERVIEW.md section 3 cost formula
+EXACT = (("More marks than the teacher", "more"), ("Same marks as the teacher", "same"),
+         ("Fewer marks than the teacher", "less"))
 STATUSES = ("measured", "failed", "skipped")
 
 
@@ -59,6 +61,12 @@ def build_report(summary: dict | None, *, reason: str = NOT_READY, n_blank: int 
                               "failed" if s["accuracy"] < ACCURACY_TARGET else "measured", note))
     else:
         rows.append(_skip("Accuracy (auto items)", why or "no auto-marked items"))
+    if have and s["n_auto"]:
+        rows += [MetricRow(name, s[key] / s["n_auto"], "measured", f"{s[key]} of {s['n_auto']} auto items, exact marks")
+                 for name, key in EXACT]
+        rows.append(MetricRow("Average difference in marks", s["mean_difference"], "measured", "auto items"))
+    else:
+        rows += [_skip(name, why or "no auto-marked items") for name in (*(n for n, _ in EXACT), "Average difference in marks")]
     extra = (f"; {n_blank} blank answers and {n_skipped} skipped items not evaluated; "
              f"{n_errors} items errored (treated as referred)")
     rows.append(MetricRow("Refer rate", s["refer_rate"], "measured", "share sent to a teacher" + extra)
@@ -102,8 +110,18 @@ def package_markdown(packages: list[PackageRow]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def to_markdown(rows: list[MetricRow], packages: list[PackageRow] | None = None) -> str:
-    """Table of aggregates (and, when given, per-package counts), safe to paste into docs."""
+def limits_markdown(limits: dict[float, dict]) -> str:
+    """Counts at each confidence limit. `More than the teacher` is the number to keep near zero."""
+    lines = ["| Limit | Marked | Same as the teacher | More than the teacher | Fewer than the teacher | Sent to a teacher |",
+             "|---|---|---|---|---|---|"]
+    lines += [f"| {limit:.0%} | {s['n_auto']} | {s['same']} | {s['more']} | {s['less']} | {s['n'] - s['n_auto']} |"
+              for limit, s in sorted(limits.items())]
+    return "\n".join(lines) + "\n"
+
+
+def to_markdown(rows: list[MetricRow], packages: list[PackageRow] | None = None,
+                limits: dict[float, dict] | None = None) -> str:
+    """Table of aggregates (and, when given, per-package counts and counts per limit), safe to paste into docs."""
     def cell(text: str) -> str:
         return text.replace("|", "/").replace("\n", " ")
     lines = ["| Metric | Value | Status | Note |", "|---|---|---|---|"]
@@ -111,4 +129,6 @@ def to_markdown(rows: list[MetricRow], packages: list[PackageRow] | None = None)
         value = "-" if r.value is None else f"{r.value:.3f}" if isinstance(r.value, float) else str(r.value)
         lines.append(f"| {cell(r.name)} | {value} | {r.status} | {cell(r.note)} |")
     text = "\n".join(lines) + "\n"
-    return text + ("\n" + package_markdown(packages)) if packages else text
+    if packages:
+        text += "\n" + package_markdown(packages)
+    return text + "\n" + limits_markdown(limits) if limits else text
