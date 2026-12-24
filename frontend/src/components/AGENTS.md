@@ -16,6 +16,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - Label inputs, support keyboard use, avoid nested interactive controls.
 - Show original page evidence beside machine text; never present suggestions as official marks.
 - `useFileUrl` gives a URL only for the sha asked for, never the previous image; `PageViewer` ignores drags until the image is shown.
+- `PageViewer` `overlays` are read-only labelled boxes; `forgetFiles` drops cached images whose files were deleted.
 
 ## Test
 - `cd frontend; npm test`

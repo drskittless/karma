@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+from collections.abc import Callable
 
 import numpy as np
 from PIL import Image
@@ -21,6 +22,7 @@ class _SharedReader:
         self.name, self.latex = model_name or "none", latex
         self.lines: list[LineReading] = []
         self.error: reading.ReadingUnavailable | None = None
+        self.tidy: Callable[[list[LineReading]], list[LineReading]] | None = None
 
     def read(self, image: bytes) -> list[LineReading]:
         with Image.open(io.BytesIO(image)) as img:      # the endpoint limits the upload; its own PNG may be larger
@@ -39,16 +41,18 @@ class _SharedReader:
             raise
         self.lines = [LineReading(r.text, float(r.confidence), r.min_conf, normalise_box(r.box, width, height), self.latex)
                       for r in found]
-        return self.lines
+        return self.tidy(self.lines) if self.tidy else self.lines
 
 
 class QuestionService:
     """Marks one question. Make a new one per request: `lines_read` belongs to the last answer.
     Raises reading.ReadingUnavailable when the model it needs is missing, off or busy; nothing is ever made up."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, tidy: Callable[[list[LineReading]], list[LineReading]] | None = None) -> None:
+        """`tidy` may clean the maths lines before they are marked, such as removing a written question number."""
         self._readers = (_SharedReader(settings.maths_model, True), _SharedReader(settings.hwr_model, False))
         maths, text = self._readers
+        maths.tidy = tidy
         self._marker = QuestionMarker(MathsMarker(maths, suggest=True), ChoiceMarker(text))
 
     def mark(self, req: MarkRequest) -> MarkResult:
@@ -61,3 +65,10 @@ class QuestionService:
     @property
     def lines_read(self) -> list[LineReading]:
         return [line for reader in self._readers for line in reader.lines]
+
+
+def read_maths(settings: Settings, rgb) -> list[LineReading]:
+    """One small RGB image read by the maths reader. Raises reading.ReadingUnavailable."""
+    out = io.BytesIO()
+    Image.fromarray(rgb).save(out, "PNG", compress_level=1)
+    return _SharedReader(settings.maths_model, True).read(out.getvalue())

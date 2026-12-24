@@ -25,6 +25,8 @@
 | `KARMA_HWR_THREADS` | min(6, CPUs) | CPU threads per reading model |
 | `KARMA_JOB_MODE` | `process` | Background processing (`thread` is a compatibility alias), `inline` (tests) or `off`. Documents are read in a worker process; auto-marking runs on a thread in the API (also in `process` mode), so a reading model used by both is loaded twice and memory use can double. Stopping the server does not use one of a job's three attempts; a worker crash does. See the memory note below |
 | `KARMA_AUTO_MARKER` | `fake` | Marker for exams with auto-mark on: `fake` (refers everything) or `real` (local models). Any other value stops start-up. `real` is off by default because its accuracy is uncalibrated |
+| `KARMA_SHEET_TESTER` | `off` | `on` adds the Answer Sheet Tester trial page for teachers and admins: suggestions, never marks |
+| `KARMA_TRAINED_DIR` | (unset) | Clone of the private `karma-data` repo, for the Answer Sheet Tester. Unset: the page names the models as missing |
 | `KARMA_ALLOWED_ORIGINS` | `http://127.0.0.1:5173,http://localhost:5173` | CORS origins |
 | `KARMA_PYTHON` | (unset) | Interpreter used by `start_karma.ps1` |
 | `KARMA_TEXTELLER_BATCH` | 1 | Crops the TexTeller maths reader decodes together |
