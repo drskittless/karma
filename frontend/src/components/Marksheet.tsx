@@ -14,7 +14,7 @@ export default function Marksheet({ report }: { report: Report }) {
   return (
     <article className="mx-auto max-w-4xl rounded-lg border border-slate-200 bg-white p-8 shadow-sm print:border-0 print:shadow-none">
       <header className="mb-6 border-b border-slate-200 pb-4">
-        <p className="text-xs uppercase tracking-wider text-slate-500">KARMA · Evaluation report · {report.demo ? "DEMO (synthetic material)" : "pilot"}</p>
+        <p className="text-xs uppercase tracking-wider text-slate-500">Rubrica · Evaluation report · {report.demo ? "DEMO (synthetic material)" : "pilot"}</p>
         <h1 className="text-2xl font-bold text-slate-900">Marksheet — booklet {report.booklet_id}</h1>
         <p className="text-sm text-slate-600">{report.exam_title} · {report.set_id} · scheme {report.scheme_version}</p>
       </header>

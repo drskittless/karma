@@ -28,7 +28,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     Sessions = make_sessionmaker(engine)
 
     jobs = processing.Jobs(Sessions, settings)
-    app = FastAPI(title="KARMA — Intelligent Examination Evaluation System", version="0.1.0", lifespan=jobs.lifespan)
+    app = FastAPI(title="Rubrica — Intelligent Examination Evaluation System", version="0.1.0", lifespan=jobs.lifespan)
     app.state.settings, app.state.engine, app.state.sessions = settings, engine, Sessions
     app.state.jobs = jobs
     app.state.marking = MarkingQueue(Sessions, settings)     # in memory: empty again after a restart

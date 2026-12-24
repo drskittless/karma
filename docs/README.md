@@ -1,4 +1,4 @@
-# KARMA technical docs
+# Rubrica technical docs
 
 Concise, current reference for the code in this repository. Product docs (overview, workflow, status, roadmap, decisions) live in `docs/product/`, team rules in `docs/team/` and shared memory in `docs/memory/`; product docs win where they conflict with this technical reference.
 

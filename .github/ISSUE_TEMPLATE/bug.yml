@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible KARMA bug.
+description: Report a reproducible Rubrica bug.
 labels: [bug]
 body:
   - type: textarea

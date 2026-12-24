@@ -103,7 +103,7 @@ export default function TryQuestionPage() {
     <div className="space-y-4">
       <div>
         <h1 className="text-xl font-semibold text-slate-900">Try one question</h1>
-        <p className="text-sm text-slate-600">Upload a photo of one answer to see what KARMA reads and how it would mark it. Nothing is saved, and marks here are provisional.</p>
+        <p className="text-sm text-slate-600">Upload a photo of one answer to see what Rubrica reads and how it would mark it. Nothing is saved, and marks here are provisional.</p>
       </div>
       <ErrorBanner error={error} onClose={() => setError(null)} />
       <div className="grid gap-4 lg:grid-cols-2">
@@ -170,7 +170,7 @@ function Result({ r, steps }: { r: TryResult; steps: StepForm[] }) {
     <div className="space-y-4 text-sm">
       <div className="flex flex-wrap items-center gap-3">
         <span className="text-3xl font-semibold text-slate-900">{auto ? r.marks : "—"} <span className="text-lg text-slate-500">/ {r.max_marks}</span></span>
-        <Chip className={auto ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}>{auto ? "Marked by KARMA" : "Goes to a teacher"}</Chip>
+        <Chip className={auto ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}>{auto ? "Marked by Rubrica" : "Goes to a teacher"}</Chip>
         <span className="text-slate-600">Confidence {pct(Math.floor(r.confidence * 1000) / 10)}</span>
       </div>
       {r.suggested_marks && <Notice>Suggested for the teacher: {r.suggested_marks} / {r.max_marks}. This is not a mark.</Notice>}
@@ -190,7 +190,7 @@ function Result({ r, steps }: { r: TryResult; steps: StepForm[] }) {
         </table>
       )}
       <div>
-        <h3 className="mb-1 font-medium text-slate-800">What KARMA read</h3>
+        <h3 className="mb-1 font-medium text-slate-800">What Rubrica read</h3>
         {r.lines_read.length === 0 ? <p className="text-slate-500">Nothing could be read.</p> : (
           <ol className="space-y-1">
             {r.lines_read.map((l, i) => <li key={i} className="flex justify-between gap-3"><code className="break-all">{plain(l.text)}</code><span className="shrink-0 text-slate-500">{pct(Math.floor(l.confidence * 1000) / 10)}</span></li>)}

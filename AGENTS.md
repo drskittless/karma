@@ -1,6 +1,6 @@
-# KARMA repository instructions
+# Rubrica repository instructions
 
-KARMA is a proof-of-concept for automated marking of CBSE answer books. It takes a question, a marking scheme and a handwritten answer, and returns marks, a confidence and a reason.
+Rubrica is a proof-of-concept for automated marking of CBSE answer books. It takes a question, a marking scheme and a handwritten answer, and returns marks, a confidence and a reason.
 - The AI sets a mark only when its confidence clears a calibrated threshold.
 - Teachers mark the rest and sign off, and an admin publishes.
 

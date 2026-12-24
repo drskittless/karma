@@ -28,7 +28,7 @@ export default function Login() {
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-gradient-to-br from-indigo-900 to-slate-800 p-4">
-      <h1 className="text-4xl font-bold tracking-wide text-white">KARMA</h1>
+      <h1 className="text-4xl font-bold tracking-wide text-white">Rubrica</h1>
       <p className="mb-6 text-sm text-indigo-200">Intelligent Examination Evaluation System</p>
       <div className="w-full max-w-md rounded-xl bg-white shadow-xl">
         <div className="grid grid-cols-3 border-b border-slate-200" role="tablist" aria-label="Sign in as">

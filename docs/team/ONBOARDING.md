@@ -1,4 +1,4 @@
-# KARMA onboarding
+# Rubrica onboarding
 
 ## 1. Install tools
 
@@ -7,15 +7,15 @@
 - Install Node.js **24.16.0** (the repo pin is `.node-version`) and npm; confirm `node --version` and `npm --version`.
 - Install the Windows CPU build of llama.cpp. Keep its executable and model outside the repository under your local data directory. Set `KARMA_LLAMA_CPP_DIR` to the directory containing the server executable.
 - Install Git and GitHub CLI (`gh`); run `gh auth login`.
-- Accept the GitHub invitation to `drskittless/karma` (email or https://github.com/drskittless/karma/invitations).
+- Accept the GitHub invitation to `drskittless/rubrica` (email or https://github.com/drskittless/rubrica/invitations).
 - The repo is public: commit with your GitHub no-reply address, e.g. `git config --global user.email <id>+<login>@users.noreply.github.com`, and turn on "Keep my email addresses private" in GitHub settings.
 - llama.cpp is needed only for Lane A issue A-3 onward; A-3 records the exact build used in `docs/MODELS_AND_DATA.md`. Use that build.
 
-## 2. Install KARMA
+## 2. Install Rubrica
 
 ```powershell
-git clone https://github.com/drskittless/karma.git
-cd karma
+git clone https://github.com/drskittless/rubrica.git
+cd rubrica
 uv sync --frozen
 Set-Location frontend
 npm ci
@@ -30,7 +30,7 @@ Set-Location ..
    ```powershell
    $expected = (Get-Content .\KARMA_DATA_SHARE.zip.sha256).Split()[0].ToLowerInvariant()
    $actual = (Get-FileHash .\KARMA_DATA_SHARE.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-   if ($actual -ne $expected) { throw 'KARMA data archive SHA-256 mismatch' }
+   if ($actual -ne $expected) { throw 'Rubrica data archive SHA-256 mismatch' }
    ```
 
 3. Extract it to a local folder outside OneDrive, e.g. `D:\`. It creates a `KARMA_DATA` folder (models, CBSE sets, demo data).
@@ -41,7 +41,7 @@ Never copy data, scans, ground-truth marks, model weights or local databases int
 
 ## 4. Configure GitHub access
 
-Create a fine-grained GitHub personal access token scoped only to `drskittless/karma`, with the minimum repository permissions needed for your work: contents and pull requests read/write, issues read/write, and Actions read. Store it as the user environment variable `GITHUB_PERSONAL_ACCESS_TOKEN`; never put the token in a file or paste it into chat.
+Create a fine-grained GitHub personal access token scoped only to `drskittless/rubrica`, with the minimum repository permissions needed for your work: contents and pull requests read/write, issues read/write, and Actions read. Store it as the user environment variable `GITHUB_PERSONAL_ACCESS_TOKEN`; never put the token in a file or paste it into chat.
 
 ```powershell
 [Environment]::SetEnvironmentVariable('GITHUB_PERSONAL_ACCESS_TOKEN', '<token>', 'User')

@@ -25,7 +25,7 @@ export default function Layout() {
     <div className="min-h-screen md:flex">
       <aside className={`no-print bg-indigo-900 text-white md:sticky md:top-0 md:flex md:h-screen md:w-56 md:shrink-0 md:flex-col ${open ? "" : "max-md:hidden"}`}>
         <Link to="/" className="block px-4 py-3">
-          <span className="text-lg font-bold tracking-wide">KARMA</span>
+          <span className="text-lg font-bold tracking-wide">Rubrica</span>
           <span className="block text-[11px] leading-tight text-indigo-200">Intelligent Examination Evaluation System</span>
         </Link>
         <div className="px-4 pb-2 text-xs text-indigo-200">{user?.display_name} · <span className="font-semibold uppercase tracking-wide text-indigo-100">{ROLE_LABEL[user?.role ?? ""] ?? user?.role}</span></div>
@@ -42,7 +42,7 @@ export default function Layout() {
       <div className="min-w-0 flex-1">
         <div className="no-print flex items-center gap-2 bg-indigo-900 px-3 py-2 text-white md:hidden">
           <button onClick={() => setOpen(!open)} aria-label="Menu" className="rounded border border-indigo-400 px-2">☰</button>
-          <span className="font-bold">KARMA</span>
+          <span className="font-bold">Rubrica</span>
         </div>
         {demo
           ? <div className="no-print bg-fuchsia-600 px-4 py-0.5 text-center text-xs font-semibold text-white">
