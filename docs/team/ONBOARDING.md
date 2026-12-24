@@ -37,7 +37,7 @@ Set-Location ..
 4. Set `KARMA_DATA_DIR` to that `KARMA_DATA` folder (e.g. `[Environment]::SetEnvironmentVariable('KARMA_DATA_DIR', 'D:\KARMA_DATA', 'User')`) in your user environment. Restart terminals and Codex/Claude after changing environment variables.
 5. Run `uv run python scripts/check_models.py` to validate model files and manifests.
 
-Never copy data, scans, ground-truth marks, model weights or local databases into the repo.
+Never copy data, scans, ground-truth marks, model weights or local databases into the repo. The only exception is the three trained models listed in `research/karma_train/models/AGENTS.md`.
 
 ## 4. Configure GitHub access
 

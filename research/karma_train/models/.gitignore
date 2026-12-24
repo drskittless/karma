@@ -1,0 +1,4 @@
+# the only model files allowed in git (see AGENTS.md); everything else stays ignored
+!region_detector.pt
+!evidence_detector.pt
+!criterion_matcher.joblib

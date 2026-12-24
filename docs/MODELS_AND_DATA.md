@@ -32,6 +32,6 @@ Dataset and model licences are recorded per file in `MANIFEST.tsv` (path, licenc
 
 ## Rules
 
-- No data, model weights, databases, PDFs or scans in git.
+- No data, model weights, databases, PDFs or scans in git. The only exception is the three trained models in `research/karma_train/models/` (K27).
 - Synthetic fixtures by default; real material needs explicit data rights and scope.
 - Everything runs locally. No student data is sent to cloud services; none are used.

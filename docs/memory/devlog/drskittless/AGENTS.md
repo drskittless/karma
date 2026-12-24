@@ -4,7 +4,7 @@ Owner lane: Integrator
 Agent: see `.claude/agents/` for canonical roles.
 
 ## Owns
-- Owns: `README.md`, `2026-12-22-compare.md`, `2026-12-22-connect.md`, `2026-12-22-fractions.md`, `2026-12-22-later-lines.md`, `2026-12-22-suggested-marks.md`, `2026-12-22-try-page.md`, `2026-12-22-units.md`, `2026-12-22.md`, `2026-12-23-low-confidence.md`
+- Owns: `README.md`, `2026-12-22-compare.md`, `2026-12-22-connect.md`, `2026-12-22-fractions.md`, `2026-12-22-later-lines.md`, `2026-12-22-suggested-marks.md`, `2026-12-22-try-page.md`, `2026-12-22-units.md`, `2026-12-22.md`, `2026-12-23-low-confidence.md`, `2026-12-24-trained-models.md`
 
 ## Public API
 - Only symbols imported by another package or routes are public; preserve existing names unless the contract is approved to change.
