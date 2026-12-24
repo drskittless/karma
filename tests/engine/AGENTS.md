@@ -12,6 +12,7 @@ Agent: see `.claude/agents/` for canonical roles.
   (eval harness: tolerance, metrics, the K26 script split, package loaders and `scripts/groundtruth/validate.py`, request building from synthetic packages, runner and CLI, report)
 - `gt_helpers.py`: the `make_package` fixture (imported into the eval test modules; no conftest here) and helpers that build a synthetic K26 package (tiny PDFs, scheme, marks, regions) in `tmp_path`
 - `test_llm_client.py`, `test_llm_real.py` (real model; needs `KARMA_RUN_MODELS=1`)
+- `test_trained_loader.py` (karma_ml.trained: checksums, weights_only, reasons, ink mask, crops, NMS; tiny untrained checkpoints), `test_trained_models_real.py` (real karma-data weights; needs `KARMA_RUN_MODELS=1` and `KARMA_TRAINED_DIR`)
 
 ## Public API
 - None; tests only.
