@@ -20,11 +20,11 @@ from starlette.concurrency import run_in_threadpool
 from karma.contracts import MarkRequest, MarkingService, SchemeStep, validate_result
 from karma_ml.factory import MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS
 from karma_web import autoscore, processing, schemes_io, shadow_store
-from karma_web.db import Booklet, Exam, MachineScore, Region, Transcription, User
+from karma_web.db import Booklet, DocumentPage, Exam, MachineScore, Region, Transcription, User
 from karma_web.deps import _404, booklet_or_404, Cfg, current_user, DB, get_cfg, marking_state, Me, need, open_exam
 from karma_web.marking_service import QuestionService
 from karma_web.reading import ReadingUnavailable
-from karma_web.schemas import MachineDecideIn, LineReadOut, MarkQuestionIn, MarkQuestionOut, MarkQuestionStepOut
+from karma_web.schemas import ApproveIn, MachineDecideIn, LineReadOut, MarkQuestionIn, MarkQuestionOut, MarkQuestionStepOut
 from karma_web.state import WRITE_LOCK, audited, begin_write, execute, load
 from karma_web.workspace_ops import _evidence_for, create_region
 
@@ -225,7 +225,10 @@ def auto_score(bid: int, u: Me, s: DB):
     b = booklet_or_404(s, bid, u)
     _ai_exam(s, b)
     open_exam(s, b.exam_id)
-    if processing.auto_score(s, b.id) is None:
+    scored = processing.auto_score(s, b.id, lambda: processing.being_read(s, b.id))   # asked under the write lock
+    if scored is False:
+        raise HTTPException(409, "this booklet is waiting to be read or being read: score again when it is done")
+    if scored is None:
         raise HTTPException(409, "no active scheme, or scoring failed (see the audit log)")
     s.commit()
     return machine_review(bid, u, s)
@@ -237,6 +240,7 @@ def machine_review(bid: int, u: Me, s: DB):
     b = booklet_or_404(s, bid, u)
     e = _ai_exam(s, b)
     st = load(s, b)
+    reading = processing.being_read(s, b.id)      # before the rows: once False, they are the finished ones
     views = processing.page_views(s, b.id)
     rows = s.scalars(select(MachineScore).where(MachineScore.booklet_id == b.id).order_by(MachineScore.id)).all()
     row = autoscore.active_scheme(s, b.exam_id)
@@ -254,7 +258,7 @@ def machine_review(bid: int, u: Me, s: DB):
                       "view_sha": v.view_sha if v else None, "status": r.status, "decided_by": r.decided_by})
     draft = sum(r.ticks for r in rows if r.suggestion == "award") * (scheme.tick if scheme else 0)
     return {"booklet_id": b.booklet_id, "roll_number": b.roll_number, "threshold": e.review_threshold,
-            "released": st.capture.released, "marking_started": st.ws is not None, "stale": stale,
+            "released": st.capture.released, "marking_started": st.ws is not None, "stale": stale, "reading": reading,
             "model_version": autoscore.MODEL_VERSION, "machine_draft_total": str(draft),
             "max_total": str(schemes_io.max_ticks(scheme, row.doc) * scheme.tick) if scheme else None,
             "counts": {"needs_teacher": sum(1 for r in rows if r.needs_teacher and r.status == "open"),
@@ -279,28 +283,50 @@ class _Seen:
     revision: int | None
     box: list | None
     confidence: float
+    view_sha: str | None              # the page image the box belongs to (None: no page)
 
 
-def _seen(r: MachineScore) -> _Seen:
-    return _Seen(**{f.name: getattr(r, f.name) for f in fields(_Seen)})
+def _page_images(s: Session, b: Booklet) -> dict[tuple[int, int], str]:
+    """(page, revision) -> the image each current page shows now. Columns only: a cached row may be out of date."""
+    d = processing.booklet_document(s, b.id)
+    if d is None:
+        return {}
+    current = {(p.page_no, p.revision) for p in load(s, b).capture.current()}
+    q = select(DocumentPage.page_no, DocumentPage.revision, DocumentPage.view_sha).where(DocumentPage.document_id == d.id)
+    return {(page, rev): sha for page, rev, sha in s.execute(q) if (page, rev) in current}
 
 
-def _still_open(s: Session, booklet_pk: int, seen: _Seen) -> bool:
-    """Whether the row is still the same step with the same suggestion, undecided."""
+def _seen(s: Session, b: Booklet, *where) -> tuple[list[_Seen], dict[tuple[int, int], str]]:
+    """The booklet's matching rows and its page images, read in one locked step so that a box and its image agree."""
+    with WRITE_LOCK:
+        begin_write(s)
+        images = _page_images(s, b)
+        rows = s.scalars(select(MachineScore).where(MachineScore.booklet_id == b.id, *where).order_by(MachineScore.id)
+                         .execution_options(populate_existing=True)).all()
+        seen = [_Seen(view_sha=images.get((r.page_no, r.revision)),
+                      **{f.name: getattr(r, f.name) for f in fields(_Seen) if f.name != "view_sha"}) for r in rows]
+        s.commit()                                   # nothing written: only releases the database
+    return seen, images
+
+
+def _still_open(s: Session, b: Booklet, seen: _Seen) -> bool:
+    """Whether the row is still the same step with the same suggestion, undecided, on the same page image."""
     with WRITE_LOCK:
         begin_write(s)
         now = s.execute(select(MachineScore.question_id, MachineScore.option_id, MachineScore.step_id,
                                MachineScore.suggestion, MachineScore.status)
-                        .where(MachineScore.id == seen.id, MachineScore.booklet_id == booklet_pk)).first()
+                        .where(MachineScore.id == seen.id, MachineScore.booklet_id == b.id)).first()
+        image = _page_images(s, b).get((seen.page_no, seen.revision))
         s.commit()                                   # nothing written: only releases the database
-    return now is not None and tuple(now) == (seen.question_id, seen.option_id, seen.step_id, seen.suggestion, "open")
+    return (now is not None and image == seen.view_sha
+            and tuple(now) == (seen.question_id, seen.option_id, seen.step_id, seen.suggestion, "open"))
 
 
 def _teacher_decides(s: Session, u: User, b: Booklet, r: _Seen, decision: str, reason: str) -> bool:
     """Record the TEACHER's decision for one step through the normal command path (region + ws_step). False, with
     nothing written, if the row changed since it was read. The writes use only the copy `r`, so a rescore after this
     check cannot move the decision to another step."""
-    if not _still_open(s, b.id, r):
+    if not _still_open(s, b, r):
         return False
     st = load(s, b)
     if st.ws is None:
@@ -316,7 +342,8 @@ def _teacher_decides(s: Session, u: User, b: Booklet, r: _Seen, decision: str, r
         if not r.box:
             raise HTTPException(422, "the machine did not find this answer: draw it in the full evaluation screen")
         create_region(s, st, u, r.page_no, r.revision, tuple(r.box), r.question_id, r.option_id, uuid.uuid4().hex,
-                      st.ws.revision(r.question_id), "region_from_machine_location", machine_score_id=r.id)
+                      st.ws.revision(r.question_id), "region_from_machine_location", view_sha=r.view_sha,
+                      machine_score_id=r.id)
         st = load(s, b)
     st, _ = execute(s, b, "ws_step", {
         "op_id": uuid.uuid4().hex, "question_id": r.question_id, "option_id": r.option_id, "step_id": r.step_id,
@@ -339,11 +366,15 @@ def _teacher_decides(s: Session, u: User, b: Booklet, r: _Seen, decision: str, r
 def machine_decide(mid: int, body: MachineDecideIn, u: Me, s: DB):
     need(u, "mark")
     row = s.get(MachineScore, mid) or _404("machine score")
-    r, b = _seen(row), booklet_or_404(s, row.booklet_id, u)
+    b = booklet_or_404(s, row.booklet_id, u)
+    seen, _ = _seen(s, b, MachineScore.id == mid)
+    r = seen[0] if seen else _404("machine score")
     _ai_exam(s, b)
     open_exam(s, b.exam_id)
     if body.decision == "hold" and len(body.reason.strip()) < 3:
         raise HTTPException(422, "say why the step is held")
+    if body.view_sha is not None and body.view_sha != r.view_sha:
+        raise HTTPException(409, "this page was turned since your screen loaded: reload and check this step again")
     if not _teacher_decides(s, u, b, r, body.decision, body.reason or "teacher decision in snippet review"):
         raise HTTPException(409, "the machine scores changed while you were deciding: reload the page and check "
                                  "this step again")
@@ -351,17 +382,21 @@ def machine_decide(mid: int, body: MachineDecideIn, u: Me, s: DB):
 
 
 @router.post("/api/booklets/{bid}/approve-confident")
-def approve_confident(bid: int, u: Me, s: DB):
+def approve_confident(bid: int, u: Me, s: DB, body: ApproveIn | None = None):
     """The teacher accepts every open confident machine suggestion as their own decision (one click)."""
     need(u, "mark")
     b = booklet_or_404(s, bid, u)
     _ai_exam(s, b)
     open_exam(s, b.exam_id)
-    rows = s.scalars(select(MachineScore).where(MachineScore.booklet_id == b.id, MachineScore.status == "open",
-                                                MachineScore.needs_teacher.is_(False),
-                                                MachineScore.suggestion == "award")
-                     .order_by(MachineScore.id)).all()
-    for r in [_seen(row) for row in rows]:          # all copied before the first write
+    seen, images = _seen(s, b, MachineScore.status == "open", MachineScore.needs_teacher.is_(False),
+                         MachineScore.suggestion == "award")          # all copied before the first write
+    if body is not None and body.pages is not None:
+        sent = {(p.page_no, p.revision) for p in body.pages}
+        if (any(images.get((p.page_no, p.revision)) != p.view_sha for p in body.pages)
+                or any(r.page_no and (r.page_no, r.revision) not in sent for r in seen)):
+            raise HTTPException(409, "a page was turned or the drafts changed since your screen loaded: "
+                                     "reload and check again")
+    for r in seen:
         _teacher_decides(s, u, b, r, r.suggestion,          # a row that changed meanwhile is left for the teacher
                          f"teacher accepted machine suggestion (confidence {r.confidence:.0%})")
     return machine_review(bid, u, s)

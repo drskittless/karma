@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, type Decision, type MachineItem, type MachineReview } from "../lib/api";
+import { api, type Decision, type MachineItem, type MachineReview, type PageImageRef } from "../lib/api";
 import { can, useAuth } from "../lib/auth";
 import { marks } from "../lib/format";
 import Snippet from "../components/Snippet";
@@ -15,10 +15,21 @@ export default function ReviewPage() {
   const [mr, setMr] = useState<MachineReview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = useCallback(() => api.machineReview(id).then(setMr).catch((e) => setError(e.message)), [id]);
+  const [polls, setPolls] = useState(0);              // a failed check is retried instead of stopping
+  const latest = useRef(0);                           // drops a reply that a later load or action overtook
+  const load = useCallback(() => {
+    const n = ++latest.current;
+    return api.machineReview(id).then((r) => { if (n === latest.current) setMr(r); })
+      .catch((e) => { if (n === latest.current) setError(e.message); }).finally(() => setPolls((p) => p + 1));
+  }, [id]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {                                   // follow a booklet that is being read
+    if (!mr?.reading || busy) return;
+    const t = setTimeout(load, 2000);
+    return () => clearTimeout(t);
+  }, [mr, polls, busy, load]);
   const run = async (f: () => Promise<MachineReview>) => {
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); latest.current++;
     try { setMr(await f()); } catch (e) { setError((e as Error).message); await load(); } finally { setBusy(false); }
   };
   const finalise = async () => {
@@ -33,6 +44,10 @@ export default function ReviewPage() {
   const doubtful = mr.items.filter((i) => i.needs_teacher && i.status === "open");
   const confident = mr.items.filter((i) => !i.needs_teacher && i.status === "open");
   const decided = mr.items.filter((i) => i.status !== "open");
+  const shown = new Map<string, PageImageRef>();      // the page images behind "Accept all"
+  for (const i of confident) {
+    if (i.page_no && i.revision && i.view_sha) shown.set(`${i.page_no}.${i.revision}`, { page_no: i.page_no, revision: i.revision, view_sha: i.view_sha });
+  }
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
@@ -41,14 +56,15 @@ export default function ReviewPage() {
         {mr.roll_number && <span className="text-sm">Roll no. <b>{mr.roll_number}</b></span>}
         <span className="text-sm text-slate-600">Machine draft: <b>{marks(mr.machine_draft_total)}</b> / {marks(mr.max_total ?? "")} (not a mark)</span>
         <div className="ml-auto flex gap-2">
-          {can(user, "initiate_ai") && <Button tone="secondary" disabled={busy} onClick={() => run(() => api.autoScore(id))}>Score again</Button>}
+          {can(user, "initiate_ai") && <Button tone="secondary" disabled={busy || mr.reading} onClick={() => run(() => api.autoScore(id))}>Score again</Button>}
           <Link to={`/booklets/${id}/mark`}><Button tone="secondary">Full evaluation screen</Button></Link>
         </div>
       </div>
       <ErrorBanner error={error} onClose={() => setError(null)} />
       {!mr.released && <Notice tone="warn">The scanner has not sent this answer sheet yet. You can look, but decisions open once the page checks are complete.</Notice>}
       {mr.stale && <Notice tone="warn">The scheme changed after scoring. Use “Score again”.</Notice>}
-      {mr.items.length === 0 && <Notice>No machine scores yet (pages still processing, no active scheme, or nothing readable). Use “Score again”, or evaluate in the full screen.</Notice>}
+      {mr.reading && <Notice>Pages are being read. New drafts will appear here when that is done.</Notice>}
+      {!mr.reading && mr.items.length === 0 && <Notice>No machine scores yet (pages still processing, no active scheme, or nothing readable). Use “Score again”, or evaluate in the full screen.</Notice>}
       <div className="grid grid-cols-3 gap-3 text-center">
         <Stat label="Need your check" value={doubtful.length} tone="text-amber-700" />
         <Stat label="Machine confident" value={confident.length} tone="text-emerald-700" />
@@ -58,12 +74,12 @@ export default function ReviewPage() {
 
       <Card title={`Needs your check (${doubtful.length})`}>
         {doubtful.length === 0 ? <p className="text-sm text-slate-500">Nothing left to check here.</p> : (
-          <ul className="space-y-4">{doubtful.map((i) => <ItemCard key={i.id} item={i} disabled={!canMark || busy || !mr.released} onDecide={(d, r) => run(() => api.machineDecide(i.id, d, r))} />)}</ul>
+          <ul className="space-y-4">{doubtful.map((i) => <ItemCard key={`${i.id} ${i.question_id} ${i.option_id} ${i.step_id} ${i.view_sha}`} item={i} disabled={!canMark || busy || !mr.released} onDecide={(d, r) => run(() => api.machineDecide(i.id, d, r, i.view_sha ?? undefined))} />)}</ul>
         )}
       </Card>
 
       <Card title={`Machine confident (${confident.length})`} actions={canMark && confident.length > 0 &&
-        <Button tone="success" disabled={busy || !mr.released} onClick={() => run(() => api.approveConfident(id))}>Accept all {confident.length} as my decisions</Button>}>
+        <Button tone="success" disabled={busy || !mr.released} onClick={() => run(() => api.approveConfident(id, [...shown.values()]))}>Accept all {confident.length} as my decisions</Button>}>
         {confident.length === 0 ? <p className="text-sm text-slate-500">None open.</p> : (
           <table className="w-full text-sm"><tbody>{confident.map((i) => (
             <tr key={i.id} className="border-t border-slate-100">

@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 from sqlalchemy import null
 
-from karma_web import processing, reading
+from karma_web import demo, jobs, processing, reading
 from karma_web.db import Document, DocumentPage, MachineScore
 from karma_ml.hwr.recognizers import Reading
 from tests.test_autoscore import _maths_booklet
@@ -39,6 +39,7 @@ class Booklet:
     def __init__(self, client, H, settings, monkeypatch, pages):
         b, self.sessions, self.pk = _maths_booklet(client, H, settings, monkeypatch)
         self.client, self.H, self.id = client, H, b["id"]
+        client.app.state.jobs.mode = "off"               # a turn or rescan only queues: the tests run the work
         self.settings = replace(settings, maths_model="stub-maths")
         self.read: list[list[str]] = []                  # the lines of each call to the reader
         self.turns: list[int] = []
@@ -62,6 +63,8 @@ class Booklet:
         ys = [(b[1] + b[3]) / 2 / img.shape[0] for b in boxes]
         texts = [next((t for c, t in self.lines.items() if abs(c - y) < 0.008), "?") for y in ys]
         self.read.append(texts)
+        if len(self.read) > 12:                          # BaseException: the code cannot take it for a bad crop
+            pytest.fail("the reader is called again and again: is the per-page read limit broken?")
         if self.on_read:
             self.on_read(texts)
         return [Reading(t, 0.999, b, 0.95) for t, b in zip(texts, boxes)]
@@ -250,3 +253,38 @@ def test_a_reread_that_fails_never_leaves_the_old_reading_complete(booklet, monk
     b.process()
     assert b.page(2).maths_incomplete and "x = 9" not in (b.stored(2) or [])
     assert b.q22() and all(needs for _, needs in b.q22().values())
+
+
+def test_a_page_rescanned_during_a_run_is_scored_by_the_follow_up_job(booklet, monkeypatch):
+    header = _line("22) equations", 0.30, 0.02)
+    old, new = [header, _line("x = 9", 0.45)], [header, _line("x = 2", 0.60), _line("done", 0.70)]
+    b = booklet({1: old})
+    b.lines.update({ln["box"][1] + ln["box"][3] / 2: ln["text"] for ln in new})
+
+    class Text:                                          # the text reader's lines for the new scan
+        name = "stub"
+
+        def read(self, img):
+            h, w = img.shape[:2]
+            return [Reading(ln["text"], 0.95, (int(x * w), int(y * h), int((x + lw) * w), int((y + lh) * h)))
+                    for ln in new for x, y, lw, lh in [ln["box"]]]
+
+    def rescan(_):
+        if len(b.read) == 1:
+            monkeypatch.setattr(processing, "_model", lambda _: (Text(), ""))
+            r = b.client.post(f"/api/booklets/{b.id}/pages/1/rescan", data={"reason": "blurred"},
+                              files={"file": ("p.pdf", demo.booklet_pdf("BK0009", pages=1, seed=7))},
+                              headers=b.H["scanner"])
+            assert r.status_code == 200, r.text
+
+    b.on_read = rescan
+    queue = jobs.Jobs(b.sessions, b.settings)
+    with b.sessions() as s:
+        jobs.enqueue(s, s.get(Document, b.pk))
+        s.commit()
+    assert queue.run_one() is True
+    assert b.read == [["22) equations", "x = 9"]] and b.q22()["S1"][0] != "award"
+    assert queue.run_one() is True                       # the follow-up job the rescan queued
+    assert "x = 2" in b.read[-1]
+    assert b.q22()["S1"] == ("award", False)
+    assert queue.run_one() is False

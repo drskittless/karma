@@ -18,7 +18,7 @@ Agent: see `.claude/agents/` for canonical roles.
 - Synthetic data and scratch databases only. Tests must not need private models unless explicitly gated.
 - `test_documents.py` covers queue upgrade, interrupted claims, clean restarts, crashes, busy-reader retries, concurrent rescans, write locks and background worker startup with scratch SQLite files. `held_work` is a spawned worker that pauses while the `hold` file exists; always remove the file or close the app.
 - `test_auto_mark.py` covers the Lane B exam opt-in, active workspace evidence, measured audit timing and replay with the fake marking service.
-- `test_page_turns.py` covers pages turned while their maths is being read, with stub readers and made-up lines.
+- `test_page_turns.py` covers pages turned or rescanned while their maths is being read, with stub readers and made-up lines. Its queue mode is "off", so a turn only queues; the stub reader fails the test if it is called too often.
 - `test_marking_queue.py` covers the background queue and the `KARMA_AUTO_MARKER` choice with fakes only; it holds workers with events and closes them.
 
 ## Test

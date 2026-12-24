@@ -34,7 +34,8 @@ Agent: see `.claude/agents/` for canonical roles.
 - `run_inference` runs each model's loads and reads on one long-lived daemon thread (a new thread per call leaks PyTorch threads and memory).
 - A busy or timed-out text model saves no row for pages still needing OCR; the document is `failed` and processing it again reads only those pages. The job retries at once, three attempts in total; then it stays `failed` until "Process again". A rescan or "Process again" while the job is waiting restarts that count.
 - A busy or missing maths model, or a load that times out, gives the attempt back (read timeouts count). A page cut short stays pending unless that was its last counted attempt. A page attempt is saved before inference and a shutdown does not return it.
-- A page can be turned while its maths is being read. `_maths_pass` picks each page from fresh rows, reads it again if it was turned during its read, and also reads again a page whose complete reading misses a line its answer now has. `auto_score` checks this in the scoring transaction. After 3 reads of one page in one run (`MATHS_MAX_READS`) its answer goes to the teacher. A page turned after processing is read again only by the next run.
+- A page can be turned while its maths is being read. `_maths_pass` picks each page from fresh rows, reads it again if it was turned during its read, and also reads again a page whose complete reading misses a line its answer now has. `auto_score` checks this in the scoring transaction. After 3 reads of one page in one run (`MATHS_MAX_READS`) its answer goes to the teacher.
+- Turning a page deletes all of the booklet's open `MachineScore` rows (decided rows stay) and queues its document, so it is read and scored again. A booklet is "being read" while its document has a `DocumentJob` row (`processing.being_read`): `POST .../auto-score` returns 409 and `machine-review` reports `reading`. A draft's box belongs to one page image: `machine-scores/{id}/decide` (`view_sha`) and `approve-confident` (`pages`) return 409, saving nothing, when the screen showed another one. Both stay optional, and deciding also checks the image on the server.
 - Every machine score of an answer goes to the teacher when its maths reading is incomplete: a page it touches lost a line (failed, blank or zero confidence: `DocumentPage.maths_incomplete`), a maths read of a page was tried and did not finish (`maths_lines` NULL, `maths_attempts` > 0), or only some of its pages were read. With no maths read tried (model off, missing or busy, non-maths exam, rotation) PP-OCR lines are scored.
 
 ## Test
@@ -42,4 +43,4 @@ Agent: see `.claude/agents/` for canonical roles.
 - `tests/test_documents.py` exercises persisted maths retries, per-crop recovery and bounded model calls. The worker retains the per-model reservation until inference ends, including after a caller timeout.
 
 ## Last verified
-- 2026-12-24; maths reading rules checked against code. 2026-12-23; owners, public API, job, shutdown and write-lock rules.
+- 2026-12-24; maths reading and turned-page draft rules checked against code. 2026-12-23; owners, public API, job, shutdown and write-lock rules.

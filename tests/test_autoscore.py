@@ -452,6 +452,170 @@ def test_approve_confident_skips_a_row_that_changed_meanwhile(client, H, monkeyp
     assert r.json()["counts"]["decided"] == 1
 
 
+def _turn(client, H, bid, page_no=1):
+    return client.post(f"/api/booklets/{bid}/pages/{page_no}/rotate", json={"revision": 1, "degrees": 180},
+                       headers=H["scanner"])
+
+
+def _nothing_saved(client, H, bid):
+    with client.app.state.sessions() as s:
+        assert s.scalar(select(Region)) is None
+        assert s.scalar(select(Operation).where(Operation.kind.in_(["start_marking", "ws_step"]))) is None
+    assert _marks(client, H, bid) == []
+
+
+@pytest.mark.parametrize("approve", [False, True])
+def test_a_draft_from_before_a_turn_cannot_be_accepted(client, H, monkeypatch, approve):
+    bid, items = _scored_booklet(client, H, monkeypatch)
+    client.app.state.jobs.mode = "off"                       # no new drafts yet
+    assert _turn(client, H, bid).status_code == 200
+    if approve:
+        client.post(f"/api/booklets/{bid}/approve-confident", headers=H["teacher"])
+    else:
+        client.post(f"/api/machine-scores/{items['S1']['id']}/decide", json={"decision": "award"}, headers=H["teacher"])
+    _nothing_saved(client, H, bid)
+
+
+def _rows(client, bid):
+    with client.app.state.sessions() as s:
+        return {(m.question_id, m.step_id): (m.id, m.status, m.page_no, m.box, m.created_at)
+                for m in s.query(MachineScore).filter_by(booklet_id=bid)}
+
+
+def _queued(client):
+    with client.app.state.sessions() as s:
+        return s.scalar(select(DocumentJob.document_id))
+
+
+def _screen(items):
+    """The approve-confident body for the confident drafts a screen shows."""
+    return {"pages": [{"page_no": i["page_no"], "revision": i["revision"], "view_sha": i["view_sha"]}
+                      for i in items if not i["needs_teacher"]]}
+
+
+def test_decided_drafts_and_marks_survive_a_turn(client, H, monkeypatch):
+    bid, items = _scored_booklet(client, H, monkeypatch)
+    assert client.post(f"/api/machine-scores/{items['S1']['id']}/decide", json={"decision": "award"},
+                       headers=H["teacher"]).status_code == 200
+    client.app.state.jobs.mode = "off"
+    before = _rows(client, bid)[("Q22", "S1")]
+    assert _turn(client, H, bid, 2).status_code == 200                 # page 1 holds the drafts: all open ones go
+    assert _rows(client, bid) == {("Q22", "S1"): before} and before[1] == "accepted"
+    assert _marks(client, H, bid) == [("S1", "award")]
+    audit = client.get("/api/audit?limit=3000", headers=H["admin"]).json()["entries"]
+    assert next(a for a in audit if a["action"] == "page_rotated")["data"]["removed_drafts"] > 0
+    assert client.app.state.jobs.run_one() is True
+    assert _rows(client, bid)[("Q22", "S1")] == before and ("Q22", "S2") in _rows(client, bid)
+    assert _marks(client, H, bid) == [("S1", "award")]
+
+
+def test_a_turned_booklet_is_scored_again_and_the_new_drafts_can_be_accepted(client, H, monkeypatch):
+    bid, items = _scored_booklet(client, H, monkeypatch)
+    with client.app.state.sessions() as s:                             # as read from a page lying upside down
+        doc = s.query(Document).filter_by(booklet_pk=bid).one()
+        page = s.query(DocumentPage).filter_by(document_id=doc.id, page_no=1).one()
+        page.lines = [{**ln, "box": [1 - ln["box"][0] - ln["box"][2], 1 - ln["box"][1] - ln["box"][3], *ln["box"][2:]]}
+                      for ln in page.lines]
+        page.markers = processing.find_markers(page.lines, 1)
+        s.commit()
+    assert _turn(client, H, bid).status_code == 200                    # inline: the queued job runs at once
+    assert _queued(client) is None
+    review = client.get(f"/api/booklets/{bid}/machine-review", headers=H["teacher"]).json()
+    new = next(i for i in review["items"] if (i["question_id"], i["step_id"]) == ("Q22", "S1"))
+    assert review["reading"] is False and new["view_sha"] != items["S1"]["view_sha"]
+    assert new["box"] == pytest.approx(items["S1"]["box"], abs=0.001)   # where the answer lies on the turned page
+    r = client.post(f"/api/machine-scores/{new['id']}/decide", headers=H["teacher"],
+                    json={"decision": "award", "view_sha": new["view_sha"]})
+    assert r.status_code == 200, r.text
+    with client.app.state.sessions() as s:
+        g = s.scalar(select(Region))
+        assert [g.x, g.y, g.w, g.h] == new["box"]
+    assert _marks(client, H, bid) == [("S1", "award")]
+
+
+def test_no_scoring_while_the_booklet_is_waiting_to_be_read(client, H, monkeypatch):
+    bid, _ = _scored_booklet(client, H, monkeypatch)
+    url = f"/api/booklets/{bid}/machine-review"
+    assert client.get(url, headers=H["teacher"]).json()["reading"] is False
+    client.app.state.jobs.mode = "off"
+    with client.app.state.sessions() as s:
+        jobs.enqueue(s, s.query(Document).filter_by(booklet_pk=bid).one())
+        s.commit()
+    before = _rows(client, bid)
+    r = client.post(f"/api/booklets/{bid}/auto-score", headers=H["teacher"])
+    assert r.status_code == 409 and "being read" in r.text, r.text
+    assert _rows(client, bid) == before
+    assert client.get(url, headers=H["teacher"]).json()["reading"] is True
+    assert client.app.state.jobs.run_one() is True
+    assert client.get(url, headers=H["teacher"]).json()["reading"] is False
+    assert client.post(f"/api/booklets/{bid}/auto-score", headers=H["teacher"]).status_code == 200
+
+
+def test_a_screen_from_before_a_turn_saves_nothing_even_when_row_ids_are_reused(client, H, monkeypatch):
+    bid, items = _scored_booklet(client, H, monkeypatch)
+    assert _turn(client, H, bid).status_code == 200                    # inline: scored again at once
+    now = _rows(client, bid)
+    assert now[("Q22", "S1")][0] == items["S1"]["id"]                  # the same id, another reading
+    r = client.post(f"/api/machine-scores/{items['S1']['id']}/decide", headers=H["teacher"],
+                    json={"decision": "award", "view_sha": items["S1"]["view_sha"]})
+    assert r.status_code == 409 and "turned" in r.text, r.text
+    r = client.post(f"/api/booklets/{bid}/approve-confident", json=_screen(items.values()), headers=H["teacher"])
+    assert r.status_code == 409 and "turned" in r.text, r.text
+    _nothing_saved(client, H, bid)
+
+
+def test_approve_confident_needs_every_page_it_accepts_from(client, H, monkeypatch):
+    bid, items = _scored_booklet(client, H, monkeypatch)
+    url = f"/api/booklets/{bid}/approve-confident"
+    assert client.post(url, json={"pages": []}, headers=H["teacher"]).status_code == 409
+    _nothing_saved(client, H, bid)
+    assert client.post(url, json=_screen(items.values()), headers=H["teacher"]).status_code == 200
+    assert _marks(client, H, bid) == [("S1", "award")]
+
+
+def test_a_page_image_that_changed_after_the_row_was_read_saves_nothing(client, H, monkeypatch):
+    bid, items = _scored_booklet(client, H, monkeypatch)
+    check = machine.open_exam
+
+    def change_after_read(*args):
+        with client.app.state.sessions() as s:
+            s.query(DocumentPage).filter_by(page_no=1).update({"view_sha": "0" * 64})
+            s.commit()
+        return check(*args)
+
+    monkeypatch.setattr(machine, "open_exam", change_after_read)
+    r = client.post(f"/api/machine-scores/{items['S1']['id']}/decide", json={"decision": "award"}, headers=H["teacher"])
+    assert r.status_code == 409 and "reload" in r.text, r.text
+    _nothing_saved(client, H, bid)
+
+
+def test_a_page_turned_just_before_the_region_is_saved_gets_no_region_or_mark(client, H, monkeypatch):
+    bid, items = _scored_booklet(client, H, monkeypatch)
+    create = machine.create_region
+    client.app.state.jobs.mode = "off"
+
+    def turn_then_create(*args, **kwargs):
+        assert _turn(client, H, bid).status_code == 200
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(machine, "create_region", turn_then_create)
+    r = client.post(f"/api/machine-scores/{items['S1']['id']}/decide", json={"decision": "award"}, headers=H["teacher"])
+    assert r.status_code == 409 and "turned" in r.text, r.text
+    with client.app.state.sessions() as s:
+        assert s.scalar(select(Region)) is None
+    assert _marks(client, H, bid) == []
+
+
+def test_a_refused_turn_keeps_the_drafts_and_queues_nothing(client, H, monkeypatch):
+    bid, items = _scored_booklet(client, H, monkeypatch)
+    assert client.post(f"/api/machine-scores/{items['S1']['id']}/decide", json={"decision": "award"},
+                       headers=H["teacher"]).status_code == 200
+    client.app.state.jobs.mode = "off"
+    before = _rows(client, bid)
+    assert _turn(client, H, bid).status_code == 409                    # a region is drawn on page 1
+    assert _rows(client, bid) == before and _queued(client) is None
+
+
 def partly_read_work(settings, *args):
     """Worker process entry: the maths reader fails on the lower of the two answer lines of page 1."""
     class Maths:
