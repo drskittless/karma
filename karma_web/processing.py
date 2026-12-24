@@ -33,7 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from karma_web import pdfs, reading, storage
-from karma_web.db import Booklet, Document, DocumentPage
+from karma_web.db import Booklet, Document, DocumentJob, DocumentPage
 from karma_web.jobs import Jobs as Jobs, enqueue
 
 KINDS = ("answer_booklet", "question_paper", "answer_key")
@@ -78,6 +78,12 @@ def current_document(s: Session, exam_id: int, kind: str) -> Document | None:
 
 def booklet_document(s: Session, booklet_pk: int) -> Document | None:
     return s.scalars(select(Document).where(Document.booklet_pk == booklet_pk).order_by(Document.id.desc())).first()
+
+
+def being_read(s: Session, booklet_pk: int) -> bool:
+    """Whether the booklet's document is waiting or being read: it then has a job row."""
+    d = booklet_document(s, booklet_pk)
+    return d is not None and s.scalar(select(DocumentJob.document_id).where(DocumentJob.document_id == d.id)) is not None
 
 
 def page_views(s: Session, booklet_pk: int) -> dict[tuple[int, int], DocumentPage]:

@@ -137,6 +137,17 @@ class ReaderIn(BaseModel):
 class MachineDecideIn(BaseModel):
     decision: str = Field(pattern=r"^(award|no_award|hold)$")
     reason: str = Field(default="", max_length=500)
+    view_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")   # the image the screen showed
+
+
+class PageImageIn(BaseModel):
+    page_no: int
+    revision: int
+    view_sha: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class ApproveIn(BaseModel):
+    pages: list[PageImageIn] | None = Field(default=None, max_length=pdfs.MAX_PAGES)   # the images the screen showed
 
 
 _MarkId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]

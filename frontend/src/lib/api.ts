@@ -30,8 +30,9 @@ export interface MachineItem {
   page_no: number | null; revision: number | null; box: [number, number, number, number] | null; line: string;
   view_sha: string | null; status: "open" | "accepted" | "changed"; decided_by: string | null;
 }
+export interface PageImageRef { page_no: number; revision: number; view_sha: string }
 export interface MachineReview {
-  booklet_id: string; roll_number: string; threshold: number; released: boolean; marking_started: boolean; stale: boolean;
+  booklet_id: string; roll_number: string; threshold: number; released: boolean; marking_started: boolean; stale: boolean; reading: boolean;
   model_version: string; machine_draft_total: string; max_total: string | null;
   counts: { needs_teacher: number; confident_open: number; decided: number }; items: MachineItem[]; note: string;
 }
@@ -257,8 +258,8 @@ export const api = {
   proposals: (id: number) => call<Proposal[]>("GET", `/booklets/${id}/proposals`),
   machineReview: (id: number) => call<MachineReview>("GET", `/booklets/${id}/machine-review`),
   autoScore: (id: number) => call<MachineReview>("POST", `/booklets/${id}/auto-score`),
-  machineDecide: (mid: number, decision: Decision, reason = "") => call<MachineReview>("POST", `/machine-scores/${mid}/decide`, { decision, reason }),
-  approveConfident: (id: number) => call<MachineReview>("POST", `/booklets/${id}/approve-confident`),
+  machineDecide: (mid: number, decision: Decision, reason = "", view_sha?: string) => call<MachineReview>("POST", `/machine-scores/${mid}/decide`, { decision, reason, view_sha }),
+  approveConfident: (id: number, pages: PageImageRef[]) => call<MachineReview>("POST", `/booklets/${id}/approve-confident`, { pages }),
   setThreshold: (eid: number, threshold: number) => call<Exam>("PUT", `/exams/${eid}/review-threshold`, { threshold }),
   setReader: (eid: number, reader: Reader) => call<Exam>("PUT", `/exams/${eid}/reader`, { reader }),
   result: (id: number) => call<Result>("GET", `/booklets/${id}/result`),
